@@ -6,7 +6,7 @@ Set-StrictMode -Version Latest
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'Requires an isolated GitHub-hosted Windows runner.'
 }
-$release = 'https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.4'
+$release = 'https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.5'
 $base = Join-Path $env:RUNNER_TEMP 'Clip release check'
 $installed = Join-Path $env:LOCALAPPDATA 'Programs\LovelyClipboard\LovelyClipboard.exe'
 $history = Join-Path $env:LOCALAPPDATA 'LovelyClipboard'

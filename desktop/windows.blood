@@ -2,6 +2,7 @@ namespace desktop
 @derive(Copy)
 @repr(C) struct Message { hwnd: u64,kind: u32,pad: u32,w: u64,l: u64,time: u32,x: i32,y: i32,extra: u32 }
 extern service OS {
+    fn className(win:u64,@ptr mut name:[u16],n:i32) -> i32="GetClassNameW"
     fn foreground() -> u64="GetForegroundWindow"
     fn ownerThread(win:u64,mut pid:u32) -> u32="GetWindowThreadProcessId"
     fn status(thread:u32,mut info:FocusInfo) -> i32="GetGUIThreadInfo"
@@ -203,17 +204,29 @@ fn Destination.current(d:Destination,win:u64) -> bool needs { OS } {
 // Foreground ownership can change before the receiver processes WM_ACTIVATE.
 // A temporarily empty focus is safe to wait for. A different field is final.
 fn Destination.activating(d:Destination) -> bool needs { OS } {
-    if d.window==0 || OS.foreground()!=d.window { return false }
+    if d.window==0 { return false }
+    let front=OS.foreground()
+    if front==0 { return true }
+    if front!=d.window { return false }
     let pid:u32=0
     let owner=OS.ownerThread(d.window,mut pid)
     let info=FocusInfo {}
     if owner==0 || d.pid!=pid || OS.status(owner,mut info)==0 { return false }
-    (info.active==0 || info.active==d.window) && info.focus==0 && info.flags&0x1e==0
+    (info.active==0 || info.active==d.window) && (info.focus==0 || (info.focus==d.window && d.field!=d.window)) && info.flags&0x1e==0
 }
 @derive(Copy)
 @repr(C) struct Press { kind:u32=1,pad:u32=0,key:u16,scan:u16=0,flags:u32=0,time:u32=0,align:u32=0,extra:u64=0,tail:u64=0 }
 @repr(C) struct PasteKeys { ctrl:Press,v:Press,upV:Press,upCtrl:Press }
-fn pasteSelection() needs { OS } {
+fn pasteSelection(d:Destination,win:u64,stamp:u32) needs { OS } {
+    // Use the field's own paste command when the standard editor supports
+    // it. This preserves undo and never redirects input to a different app.
+    let buf=Vec.filled<u16>(256,0)
+    let _=OS.className(d.field,mut buf[0..256],256)
+    let name=std.text.lower(utf(buf))
+    let edit=name=="edit" || name.starts_with("richedit") || name.starts_with("windowsforms10.edit.") || name.starts_with("windowsforms10.richedit")
+    if stamp!=OS.seq() || !d.current(win) { return }
+    if edit { let _=OS.post(d.field,0x302,0,0);return }
+    // Browsers and other custom controls generally handle Ctrl+V.
     let keys=PasteKeys { ctrl:Press { key:17 },v:Press { key:86 },upV:Press { key:86,flags:2 },upCtrl:Press { key:17,flags:2 } }
     let _=OS.keys(4,mut keys,40)
 }
@@ -673,7 +686,7 @@ fn run(smoke: bool,login:bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Re
             if pasteTicks<30 && pasteStamp==OS.seq() && (target.activating() || (held && target.current(win))) { continue }
             let _=OS.cancel(win,24)
             pasteArmed=false
-            if !held && pasteStamp==OS.seq() && target.current(win) { pasteSelection() }
+            if !held { pasteSelection(target,win,pasteStamp) }
             target=Destination {}
             continue
         }
@@ -720,7 +733,7 @@ fn run(smoke: bool,login:bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Re
             else if OS.key(17)<0 && m.w==188 { op=19 }
             else if OS.key(17)<0 && m.w==81 { op=9 }
             else if m.w==13 { op=2 }
-            else if alt && m.w==80 { op=3 }
+            else if alt && OS.key(17)>=0 && m.w==80 { op=3 }
             else if alt && m.w==8 { op=4 }
             else if m.w==40 || m.w==38 {
                 let i=OS.send(list,0x188,0,0)
@@ -728,7 +741,7 @@ fn run(smoke: bool,login:bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Re
                 let _=OS.send(list,0x186,h.cursor,0)
                 let _=OS.invalidate(OS.child(win,3),0,0)
                 continue
-            } else if OS.key(17)<0 && m.w>=49 && m.w<=57 {
+            } else if !alt && OS.key(17)<0 && m.w>=49 && m.w<=57 {
                 let index=OS.readSlot(list,-21)+m.w-49
                 if index>=h.hits.len() { continue }
                 let _=OS.send(list,0x186,index,0)
@@ -790,9 +803,9 @@ fn run(smoke: bool,login:bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Re
                     winPulse(win,opts.flashes,0xff3999ff)
                     last=OS.seq()
                     let returnFocus=OS.foreground()==win && target.live()
-                    if returnFocus { let _=OS.front(target.window) }
+                    let requested=returnFocus && OS.front(target.window)!=0
                     hidePicker(win,list,search,hot || trayOK)
-                    if returnFocus && pendingPaste && OS.foreground()==target.window {
+                    if returnFocus && pendingPaste && (requested || OS.foreground()==target.window) {
                         pasteTicks=0
                         pasteStamp=last
                         pasteArmed=OS.after(win,24,20,0)!=0

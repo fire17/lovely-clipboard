@@ -6,7 +6,7 @@ The behavior reference was [Maccy 2.6.1](https://github.com/p0deje/Maccy/release
 
 ## Start here
 
-**[Download the Windows installer](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.4/LovelyClipboard-Setup.exe)** · [Portable EXE](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.4/LovelyClipboard.exe) · [SHA-256](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.4/Windows-SHA256SUMS.txt)
+**[Download the Windows installer](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.5/LovelyClipboard-Setup.exe)** · [Portable EXE](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.5/LovelyClipboard.exe) · [SHA-256](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.5/Windows-SHA256SUMS.txt)
 
 Windows 10/11 x64 preview. Open the installer once. It includes everything needed to run the app, creates a Start Menu shortcut and enables launch at login. No compiler, SDK or administrator account is required. The Windows files have no Authenticode signature. [Installation details](desktop/installer/README.md).
 
@@ -55,7 +55,7 @@ After setup press **Esc** to hide the window and keep recording. Drag the title 
 
 The hotkey opens a floating picker next to the pointer, inside the monitor work area. Hover over a row and click once, or choose with the arrows and Enter. Escape, another press of the shortcut or switching windows dismisses the picker. Right-click a row for Copy, Paste, Pin or Delete. The first unpinned result gets Ctrl 1. Pins use the Alt letters shown beside them.
 
-**Paste after hotkey selection** starts enabled. Alt Enter reverses that preference for one choice. Opening from the tray or installer copies only. When pasting, the app checks the previous process, window, focused control and clipboard sequence before sending Ctrl V. Those checks cannot distinguish two documents within a shared control. Elevated applications and some custom controls may block automatic input. Use Ctrl V manually if needed.
+**Paste after hotkey selection** starts enabled. Alt Enter reverses that preference for one choice. Opening from the tray or installer copies only. When pasting, the app checks the previous process, window, focused control and clipboard sequence before sending a native paste command to standard text fields or Ctrl V to custom controls. Those checks cannot distinguish two documents within a shared control. Elevated applications and some custom controls may block automatic input. Use Ctrl V manually if needed.
 
 If setup fails, note the exact message, Windows version and whether the installer or portable app was opened. Check the SHA-256 hash against the [manifest](Signatures/Windows-SHA256SUMS.txt). Please leave clipboard entries, local paths and personal information out of reports. The GitHub source archives are for developers.
 
