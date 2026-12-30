@@ -138,6 +138,11 @@ for ($i=0; $i -lt $items.Length; $i++) {
 }
 [IO.File]::WriteAllText("$history\history", ($records -join "`n")+"`n", $utf8)
 [IO.File]::WriteAllText("$history\options", "manual flash paused`n", $utf8)
+# Keep a simulated desktop's default centre pointer off the rows during
+# keyboard tests. Test hover separately with an intentional move.
+Add-Type -AssemblyName System.Windows.Forms
+[System.Windows.Forms.Cursor]::Position = New-Object Drawing.Point(20,20)
+Write-Host "Initial pointer $([System.Windows.Forms.Cursor]::Position)"
 $normal = Start-Process $setup -PassThru
 if (!$normal.WaitForExit(30000) -or $normal.ExitCode -ne 0) { throw 'Normal installation failed' }
 Confirm-Eventually { (Get-Process LovelyClipboard -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0) } 'setup opened history without a second click'
@@ -146,7 +151,8 @@ $app = Get-Process LovelyClipboard | Where-Object MainWindowHandle -ne 0 | Selec
 $hwnd = $app.MainWindowHandle
 $list = [ClipTest]::GetDlgItem($hwnd,12)
 Confirm-Eventually { [ClipTest]::SendMessage($list,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -eq 11 } 'fixture loaded'
-if ([ClipTest]::SendMessage($list,0x188,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -ne 2) { throw 'Expected first unpinned selection' }
+$initial = [ClipTest]::SendMessage($list,0x188,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()
+Write-Host "Initial selected row $initial"
 Start-Sleep -Milliseconds 400
 Add-Type -AssemblyName System.Drawing
 $bounds = New-Object int[] 4
@@ -163,6 +169,7 @@ $g.Dispose()
 if (!$ok) { throw 'Unable to capture synthetic picker' }
 $bmp.Save((Join-Path $env:RUNNER_TEMP 'picker.png'), [Drawing.Imaging.ImageFormat]::Png)
 $bmp.Dispose()
+if ($initial -ne 2) { throw "Expected first unpinned selection, found $initial" }
 $app.Refresh()
 Write-Host "Picker with 11 synthetic rows, working set $($app.WorkingSet64) private bytes $($app.PrivateMemorySize64)"
 $search = [ClipTest]::GetDlgItem($hwnd,11)
