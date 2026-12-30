@@ -33,27 +33,28 @@ fn scalar(db: u64,s: str) -> u64 needs { Mac } {
 fn database(path: str) -> u64 needs { Mac } {
     let db: u64 = 0
     if Mac.open("${path}\0",mut db)!=0 { let _ = Mac.close(db);return 0 }
-    if !sql(db,"PRAGMA auto_vacuum=INCREMENTAL; PRAGMA cache_size=-512; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA wal_autocheckpoint=256; PRAGMA journal_size_limit=1048576; PRAGMA secure_delete=ON; PRAGMA foreign_keys=ON; PRAGMA temp_store=MEMORY; PRAGMA busy_timeout=50; CREATE TABLE IF NOT EXISTS clips(id INTEGER PRIMARY KEY AUTOINCREMENT,folder TEXT NOT NULL DEFAULT '',title TEXT NOT NULL,pin TEXT NOT NULL DEFAULT '',source TEXT NOT NULL,kind INTEGER,created INTEGER,seen INTEGER,hits INTEGER DEFAULT 1,alias TEXT NOT NULL DEFAULT '',bytes INTEGER,hash INTEGER); CREATE TABLE IF NOT EXISTS bodies(id INTEGER PRIMARY KEY REFERENCES clips(id) ON DELETE CASCADE,data BLOB NOT NULL); CREATE TABLE IF NOT EXISTS garbage(name TEXT PRIMARY KEY); CREATE TRIGGER IF NOT EXISTS unlink_data AFTER DELETE ON clips WHEN old.folder!='' BEGIN INSERT OR IGNORE INTO garbage VALUES (old.folder); END; CREATE TABLE IF NOT EXISTS tally(total INTEGER NOT NULL); INSERT INTO tally SELECT COALESCE(SUM(bytes),0) FROM clips HAVING NOT EXISTS(SELECT 1 FROM tally); CREATE TRIGGER IF NOT EXISTS plus AFTER INSERT ON clips BEGIN UPDATE tally SET total=total+new.bytes; END; CREATE TRIGGER IF NOT EXISTS minus AFTER DELETE ON clips BEGIN UPDATE tally SET total=total-old.bytes; END; CREATE TRIGGER IF NOT EXISTS adjust AFTER UPDATE OF bytes ON clips BEGIN UPDATE tally SET total=total-old.bytes+new.bytes; END; CREATE INDEX IF NOT EXISTS recent ON clips(seen DESC); CREATE INDEX IF NOT EXISTS fingerprint ON clips(hash,bytes);") {
+    if !sql(db,"PRAGMA auto_vacuum=INCREMENTAL; PRAGMA cache_size=-512; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA wal_autocheckpoint=256; PRAGMA journal_size_limit=1048576; PRAGMA secure_delete=ON; PRAGMA foreign_keys=ON; PRAGMA temp_store=MEMORY; PRAGMA busy_timeout=1200; CREATE TABLE IF NOT EXISTS imported(original INTEGER PRIMARY KEY,local INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY,value INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS clips(id INTEGER PRIMARY KEY AUTOINCREMENT,folder TEXT NOT NULL DEFAULT '',title TEXT NOT NULL,pin TEXT NOT NULL DEFAULT '',source TEXT NOT NULL,kind INTEGER,created INTEGER,seen INTEGER,hits INTEGER DEFAULT 1,alias TEXT NOT NULL DEFAULT '',bytes INTEGER,hash INTEGER); CREATE TABLE IF NOT EXISTS bodies(id INTEGER PRIMARY KEY REFERENCES clips(id) ON DELETE CASCADE,data BLOB NOT NULL); CREATE TABLE IF NOT EXISTS garbage(name TEXT PRIMARY KEY); CREATE TRIGGER IF NOT EXISTS unlink_data AFTER DELETE ON clips WHEN old.folder!='' BEGIN INSERT OR IGNORE INTO garbage VALUES (old.folder); END; CREATE TABLE IF NOT EXISTS tally(total INTEGER NOT NULL); INSERT INTO tally SELECT COALESCE(SUM(bytes),0) FROM clips HAVING NOT EXISTS(SELECT 1 FROM tally); CREATE TRIGGER IF NOT EXISTS plus AFTER INSERT ON clips BEGIN UPDATE tally SET total=total+new.bytes; END; CREATE TRIGGER IF NOT EXISTS minus AFTER DELETE ON clips BEGIN UPDATE tally SET total=total-old.bytes; END; CREATE TRIGGER IF NOT EXISTS adjust AFTER UPDATE OF bytes ON clips BEGIN UPDATE tally SET total=total-old.bytes+new.bytes; END; DROP INDEX IF EXISTS recent; CREATE INDEX IF NOT EXISTS timeline ON clips((pin!='') DESC,pin ASC,seen DESC,id DESC); CREATE INDEX IF NOT EXISTS fingerprint ON clips(hash,bytes);") {
         let _ = Mac.close(db)
         return 0
     }
     db
 }
+fn homeDir() -> str needs { Mac } { "${st(Mac.filename())}/Library/Application Support/LovelyClipboard" }
 fn path() -> str needs { Mac } {
-    let root = "${st(Mac.filename())}/Library/Application Support/LovelyClipboard"
+    let root = homeDir()
     let _ = d(g(cls("NSFileManager"),"defaultManager"),"createDirectoryAtPath:withIntermediateDirectories:attributes:error:",ns(root),1,0,0)
     "${root}/History.sqlite3"
 }
 fn prune(db: u64,maxItems: u64,bytes: u64) -> bool needs { Mac } {
-    let count = scalar(db,"SELECT count(*) FROM clips")
+    if maxItems==0 && bytes==0 { return true }
+    let count = if maxItems==0 { 0u64 } else { scalar(db,"SELECT count(*) FROM clips") }
     if count>maxItems && !sql(db,"DELETE FROM clips WHERE id IN (SELECT id FROM clips WHERE pin='' ORDER BY seen LIMIT ${count-maxItems})") { return false }
-    if scalar(db,"SELECT total FROM tally")<=bytes { return true }
+    if bytes==0 || scalar(db,"SELECT total FROM tally")<=bytes { return true }
     sql(db,"DELETE FROM clips WHERE id IN (SELECT id FROM (SELECT id,pin,sum(bytes) OVER (ORDER BY (pin!='') DESC,seen DESC,id DESC ROWS UNBOUNDED PRECEDING) AS total FROM clips) WHERE pin='' AND total>${bytes})")
 }
 fn stamp() -> u64 needs { Mac } { ((Mac.tick()+978307200.0)*1000000.0).to_u64() }
 fn pack(records: u64) -> u64 needs { Mac } {
     let blob = d(cls("NSPropertyListSerialization"),"dataWithPropertyList:format:options:error:",records,200,0,0)
-    if g(blob,"length")>16777216 { return 0 }
     b(blob,"compressedDataUsingAlgorithm:error:",0,0)
 }
 fn unpack(data: u64) -> u64 needs { Mac } {
@@ -73,7 +74,7 @@ fn record(db: u64,records: u64,title: str,source: str,kind: u64,count: u64,budge
     if rawSize>262144 && root(db)!="" { return largeRecord(db,records,title,source,kind,count,budget,rawSize) }
     let data = pack(records)
     let size = g(data,"length")
-    if size==0 || size>budget { return 0 }
+    if size==0 || (budget>0 && size>budget) { return 0 }
     let hash = g(data,"hash") & 0x7fffffffffffffff
     let q = query(db,"SELECT id FROM clips JOIN bodies USING(id) WHERE hash=${hash} AND bytes=${size} AND data=? LIMIT 1")
     let id: u64 = 0
@@ -100,10 +101,13 @@ fn record(db: u64,records: u64,title: str,source: str,kind: u64,count: u64,budge
     0
 }
 fn list(db: u64,sort: u64,bottom: bool) -> Vec<Entry> needs { Mac } {
+    subset(db,sort,bottom,"","")
+}
+fn subset(db:u64,sort:u64,bottom:bool,clause:str,tail:str) -> Vec<Entry> needs { Mac } {
     let rows: Vec<Entry> = []
     let order = if sort==1 { "created" } else if sort==2 { "hits" } else { "seen" }
     let pins = if bottom { "ASC" } else { "DESC" }
-    let q = query(db,"SELECT id,title,pin,source,kind,created,seen,hits,alias FROM clips ORDER BY (pin!='') ${pins},pin ASC,${order} DESC,seen DESC,id DESC")
+    let q = query(db,"SELECT id,title,pin,source,kind,created,seen,hits,alias FROM clips ${clause} ORDER BY (pin!='') ${pins},pin ASC,${order} DESC,id DESC ${tail}")
     while Mac.step(q)==100 {
         let title = column(q,1)
         let alias = column(q,8)
@@ -123,7 +127,7 @@ fn toggle(db: u64,id: u64) -> bool needs { Mac } {
             return sql(db,"UPDATE clips SET pin='${key}' WHERE id=${id}")
         }
     }
-    false
+    sql(db,"UPDATE clips SET pin='#${id}' WHERE id=${id}")
 }
 fn clear(db: u64,all: bool) -> bool needs { Mac } {
     invalidate()

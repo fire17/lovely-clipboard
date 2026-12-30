@@ -1,5 +1,5 @@
 namespace desktop
-// Desktop text store. The menu keeps a 512-byte UTF-8 prefix and a reference.
+// Desktop text store. The menu keeps a 256-byte UTF-8 prefix and a reference.
 // Full values stay in separate files and are read only to restore or deduplicate.
 struct Item { id: u64, pinned: bool, preview: str, bytes: u64, uses: u64 = 1 }
 struct History {
@@ -13,7 +13,7 @@ fn short(s: str,n: u64) -> str {
     s[0..end].clone()
 }
 fn preview(s: str) -> str {
-    std.text.replace(std.text.replace(std.text.replace(short(s,512),"\r",""),"\n","⏎"),"\t","⇥")
+    std.text.replace(std.text.replace(std.text.replace(short(s,256),"\r",""),"\n","⏎"),"\t","⇥")
 }
 fn History.file(h: History,id: u64) -> str { "${h.dir}/${id}.clip" }
 fn History.filter(mut h: History,q: str) {
@@ -63,7 +63,7 @@ fn History.load(mut h: History,base: str) needs { std.sys.Fs } {
                 if fields.len()==4 { break }
             }
         }
-        if fields.len()==4 && fields[0]>0 && fields[0]<h.next && fields[3]<=134217728 && h.items.len()<999 {
+        if fields.len()==4 && fields[0]>0 && fields[0]<h.next {
             h.items.push(Item { id: fields[0],pinned: fields[1]==1,uses: fields[2],bytes: fields[3],preview: line[off..line.len()].clone() })
             h.total+=fields[3]
         }
@@ -77,7 +77,7 @@ fn History.dropItem(mut h: History,i: u64) needs { std.sys.Fs } {
     try { let _ = h.items.remove(i)? } catch { _ => () }
 }
 fn History.remember(mut h: History,s: str) -> bool needs { std.sys.Fs } {
-    if h.paused || s.len()==0 || s.len()>134217728 || s.trim()=="" { return false }
+    if h.paused || s.len()==0 || s.trim()=="" { return false }
     let head = preview(s)
     let id = h.next
     let pin = false
@@ -93,12 +93,6 @@ fn History.remember(mut h: History,s: str) -> bool needs { std.sys.Fs } {
         }
     }
     if id==h.next {
-        while h.items.len()>=999 || h.total+s.len()>268435456 {
-            let i = h.items.len()
-            while i>0 && h.items[i-1].pinned { i-=1 }
-            if i==0 { return false }
-            h.dropItem(i-1)
-        }
         try { std.sys.Fs.write_atomic(h.file(id),s)? } catch { _ => return false }
         h.total+=s.len()
         h.next+=1

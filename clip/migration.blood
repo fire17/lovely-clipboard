@@ -1,0 +1,124 @@
+namespace clip
+// SwiftData stores a great deal of orphaned content. Traverse live parents
+// only. Never delete, update or checkpoint the original database.
+fn readonly(file:str) -> u64 needs { Mac } {
+    let db:u64=0
+    if Mac.openRO("${file}\0",mut db,1,0)!=0 { let _=Mac.close(db);return 0 }
+    let _=sql(db,"PRAGMA query_only=ON;PRAGMA busy_timeout=1500;PRAGMA cache_size=-512")
+    db
+}
+fn legacyFile() -> str needs { Mac } {
+    let base=st(Mac.filename())
+    let fm=g(cls("NSFileManager"),"defaultManager")
+    for file in ["${base}/Library/Containers/org.p0deje.Maccy/Data/Library/Application Support/Maccy/Storage.sqlite","${base}/Library/Application Support/Maccy/Storage.sqlite"] {
+        if has(a(fm,"fileExistsAtPath:",ns(file)),1) { return file.clone() }
+    }
+    ""
+}
+fn inheritPrefs() needs { Mac } {
+    if pref("didInherit",0)!=0 { return }
+    let p=a(defaults(),"persistentDomainForName:",ns("org.p0deje.Maccy"))
+    if p!=0 {
+        let keys=["pasteByDefault","removeFormattingByDefault","showApplicationIcons","showTitle","showSpecialSymbols","ignoreEvents","ignoreAllAppsExceptListed","showRecentCopyInMenuBar"]
+        let dest=["paste","plain","icons","title","symbols","paused","allow","recent"]
+        for i in 0..keys.len() {
+            if val(p,keys[i])!=0 && val(defaults(),dest[i])==0 { add(defaults(),dest[i],val(p,keys[i])) }
+        }
+        let lists=["ignoredApps","ignoredPasteboardTypes","ignoreRegexp"]
+        let rules=["apps","types","patterns"]
+        for i in 0..lists.len() {
+            let lines=val(p,lists[i])
+            if has(a(lines,"isKindOfClass:",cls("NSArray")),1) && val(defaults(),rules[i])==0 { add(defaults(),rules[i],a(lines,"componentsJoinedByString:",ns("\n"))) }
+        }
+        let modes=["exact","fuzzy","regexp","mixed"]
+        for i in 0..4 { if st(val(p,"searchMode"))==modes[i] { save("mode",i) } }
+        let kinds=val(p,"enabledPasteboardTypes")
+        if has(a(kinds,"isKindOfClass:",cls("NSArray")),1) {
+            save("images",tr(contains(kinds,PNG) || contains(kinds,TIFF)))
+            save("files",tr(contains(kinds,FILE)))
+            save("text",tr(contains(kinds,TEXT) || contains(kinds,RTF) || contains(kinds,HTML)))
+        }
+    }
+    save("didInherit",1)
+}
+fn importOne(db:u64,old:u64,row:u64) -> bool needs { Mac } {
+    let pk=Mac.intCol(row,0)
+    if scalar(db,"SELECT count(*) FROM imported WHERE original=${pk}")>0 { return true }
+    let records=obj("NSMutableArray")
+    let dict=obj("NSMutableDictionary")
+    let kind:u64=0
+    let q=query(old,"SELECT ZTYPE,ZVALUE FROM ZHISTORYITEMCONTENT WHERE ZITEM=${pk} ORDER BY Z_PK")
+    let step=Mac.step(q)
+    while step==100 {
+        let key=column(q,0)
+        let len=Mac.size(q,1).to_u64()
+        let data=b(cls("NSData"),"dataWithBytes:length:",Mac.blob(q,1),len)
+        if val(dict,key)!=0 { set(records,"addObject:",dict);dict=obj("NSMutableDictionary") }
+        if key==FILE { kind=2 }
+        else if (key==PNG || key==TIFF) && kind==0 { kind=1 }
+        add(dict,key,data)
+        step=Mac.step(q)
+    }
+    let _=Mac.finish(q)
+    if step!=101 { return false }
+    if g(dict,"count")!=0 { set(records,"addObject:",dict) }
+    let title=column(row,1)
+    if g(records,"count")==0 {
+        if title=="" { return false }
+        records=plain(title)
+    }
+    if title=="" { title=if kind==1 { "Image" } else { st(shorten(previewText(records),256)) } }
+    let source=column(row,2)
+    let pin=column(row,3)
+    let first=Mac.intCol(row,4)
+    let last=Mac.intCol(row,5)
+    let uses=Mac.intCol(row,6)
+    let bytes=weight(records)
+    let large=bytes>262144
+    let folder=""
+    let body:u64=0
+    if large {
+        folder=st(g(g(cls("NSUUID"),"UUID"),"UUIDString"))
+        if !sql(db,"INSERT INTO garbage VALUES ('${folder}')") { return false }
+        body=external(db,records,folder)
+    } else { body=pack(records) }
+    let size=if large { bytes } else { g(body,"length") }
+    let hash=if large { sample(records) } else { g(body,"hash")&0x7fffffffffffffff }
+    if body==0 || !sql(db,"BEGIN IMMEDIATE") { return false }
+    let insert=query(db,"INSERT INTO clips(title,source,pin,folder,kind,created,seen,hits,bytes,hash) VALUES (?,?,?,?,${kind},${first},${last},${uses},${size},${hash})")
+    let _=bindText(insert,1,title)
+    let _=bindText(insert,2,source)
+    let _=bindText(insert,3,pin)
+    let _=bindText(insert,4,folder)
+    if run(insert) {
+        let id=Mac.last(db)
+        let stmt=query(db,"INSERT INTO bodies VALUES (${id},?)")
+        let _=bindData(stmt,1,body)
+        if run(stmt) && sql(db,"INSERT INTO imported VALUES(${pk},${id})") && (!large || sql(db,"DELETE FROM garbage WHERE name='${folder}'")) && sql(db,"COMMIT") { return true }
+    }
+    let _=sql(db,"ROLLBACK")
+    false
+}
+fn migrate(db:u64,file:str) -> bool needs { Mac } {
+    if scalar(db,"SELECT value FROM state WHERE key='maccyComplete'")==1 { return true }
+    let old=readonly(file)
+    if old==0 { return false }
+    let _=sql(old,"BEGIN")
+    let total=scalar(old,"SELECT COUNT(*) FROM ZHISTORYITEM")
+    let _=sql(db,"INSERT OR REPLACE INTO state VALUES ('maccyCount',${total})")
+    let q=query(old,"SELECT Z_PK,coalesce(ZTITLE,''),coalesce(ZAPPLICATION,''),coalesce(ZPIN,''),cast((ZFIRSTCOPIEDAT+978307200)*1000000 as integer),cast((ZLASTCOPIEDAT+978307200)*1000000 as integer),coalesce(ZNUMBEROFCOPIES,1) FROM ZHISTORYITEM ORDER BY ZPIN IS NULL,ZLASTCOPIEDAT DESC")
+    let n:u64=0
+    let step=Mac.step(q)
+    while step==100 {
+        let token=Mac.pool()
+        let good=importOne(db,old,q)
+        Mac.pop(token)
+        if !good { break }
+        n+=1
+        step=Mac.step(q)
+    }
+    let _=Mac.finish(q)
+    let _=Mac.close(old)
+    if step!=101 || n!=total { return false }
+    sql(db,"INSERT OR REPLACE INTO state VALUES ('maccyComplete',1)")
+}

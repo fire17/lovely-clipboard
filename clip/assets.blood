@@ -16,6 +16,7 @@ fn discardFolder(db: u64,name: str) -> bool needs { Mac } {
     !has(a(fm,"fileExistsAtPath:",file),1) || has(b(fm,"removeItemAtPath:error:",file,0),1)
 }
 fn reclaim(db: u64) needs { Mac } {
+    if scalar(db,"SELECT count(*) FROM state WHERE key='maccyCount' AND NOT EXISTS(SELECT 1 FROM state WHERE key='maccyComplete')")>0 { return }
     let pending = query(db,"SELECT name FROM garbage LIMIT 1024")
     let names: Vec<str> = []
     while Mac.step(pending)==100 { names.push(column(pending,0)) }
@@ -141,7 +142,7 @@ fn sample(records: u64) -> u64 needs { Mac } {
     sum+1
 }
 fn largeRecord(db: u64,records: u64,title: str,src: str,kind: u64,count: u64,budget: u64,size: u64) -> u64 needs { Mac } {
-    if size>budget || root(db)=="" { return 0 }
+    if (budget>0 && size>budget) || root(db)=="" { return 0 }
     let t = stamp()
     let hash = sample(records)
     let candidates = query(db,"SELECT id FROM clips WHERE hash=${hash} AND bytes=${size} AND folder!='' ORDER BY seen DESC")

@@ -91,7 +91,8 @@ fn Settings.render(mut s: Settings,db: u64) needs { Mac } {
         note(main,"Return    ${first}          ⌥Return    ${second}          ⇧Return    ${if noStyle { "Paste" } else { "Paste plain text" }}",180.0)
         note(main,"⌥P    Pin or unpin          ⌥⌫    Delete          ⌘1–9    Choose a recent item",156.0)
         line(main,32.0,135.0,500.0)
-        check(main,"Launch at login",154,g(g(cls("SMAppService"),"mainAppService"),"status")==1,32.0,96.0)
+        check(main,"Launch at login",154,loginActive(),32.0,96.0)
+        check(main,"Flash on clipboard activity",155,pref("flashes",1)==1,263.0,96.0)
         if Mac.trusted()==0 {
             note(main,"Automatic paste needs Accessibility access. Copy and ⌘V work without it.",63.0)
             let _ = press(main,"Open Accessibility Settings…",180,r(27.0,20.0,235.0,32.0))
@@ -101,17 +102,18 @@ fn Settings.render(mut s: Settings,db: u64) needs { Mac } {
         check(main,"Text and formatting",142,pref("text",1)==1,32.0,268.0)
         check(main,"Images",143,pref("images",1)==1,242.0,268.0)
         check(main,"Files",144,pref("files",1)==1,382.0,268.0)
-        let counts = [25u64,50,100,200,500,999]
-        let idx: u64 = 5
-        for i in 0..counts.len() { if counts[i]==pref("historySize",999) { idx=i } }
-        choice(main,"History size",["25 items","50 items","100 items","200 items","500 items","999 items"],idx,122,216.0)
-        choice(main,"Storage budget",["64 MB","128 MB","256 MB","512 MB","1 GB","2 GB"],pref("budgetIndex",2),123,176.0)
+        let counts = [0u64,25,50,100,200,500,999]
+        let idx: u64 = 0
+        for i in 0..counts.len() { if counts[i]==pref("retainedCount",0) { idx=i } }
+        choice(main,"History size",["Unlimited","25 items","50 items","100 items","200 items","500 items","999 items"],idx,122,216.0)
+        choice(main,"Storage budget",["Unlimited","64 MB","128 MB","256 MB","512 MB","1 GB","2 GB"],pref("retainedMBIndex",0),123,176.0)
         choice(main,"Sort by",["Last copy","First copy","Number of copies"],pref("sort",0),124,136.0)
-        let kb = scalar(db,"SELECT page_count*page_size/1024 FROM pragma_page_count,pragma_page_size")
+        let kb = scalar(db,"SELECT (total+1023)/1024 FROM tally")
         let n = scalar(db,"SELECT count(*) FROM clips")
-        legend(main,"${n} items   ·   ${kb} KB on disk",82.0)
-        note(main,"The oldest unpinned copies expire first. Up to 512 MB per copy.",55.0)
-        note(main,"The local database includes titles and metadata in addition to the content budget.",32.0)
+        legend(main,"${n} items   ·   ${kb} KiB of content",82.0)
+        let _=press(main,"Index details…",186,r(385.0,77.0,148.0,30.0))
+        note(main,"With limits off, copies stay until you remove or archive them.",55.0)
+        note(main,"History stays on this Mac. Check free disk space as your library grows.",32.0)
     } else if s.page==2 {
         choice(main,"Open at",["Cursor","Menu icon","Screen center","Last position"],pref("position",0),125,299.0)
         choice(main,"Search field",["Always","While searching"],pref("header",0),126,265.0)
@@ -119,14 +121,14 @@ fn Settings.render(mut s: Settings,db: u64) needs { Mac } {
         choice(main,"Preview delay",["Off","250 ms","750 ms","1.5 seconds","3 seconds"],pref("delayIndex",3),128,197.0)
         choice(main,"Image height",["16 points","40 points","64 points","100 points"],pref("imageIndex",1),129,163.0)
         choice(main,"Highlight matches",["Bold","Underline","Italic"],pref("highlight",0),130,129.0)
-        check(main,"Show application icons",145,pref("icons",1)==1,32.0,92.0)
+        check(main,"Show application icons",145,pref("icons",0)==1,32.0,92.0)
         check(main,"Show title",146,pref("title",1)==1,302.0,92.0)
         check(main,"Show special symbols",147,pref("symbols",1)==1,32.0,63.0)
         check(main,"Pin to bottom",148,pref("bottom",0)==1,302.0,63.0)
         let _ = press(main,"Reset window size",181,r(26.0,15.0,164.0,32.0))
         noteRight(main,"Use ⌘, to return if the footer is hidden.")
     } else if s.page==3 {
-        let entries = list(db,0,false)
+        let entries = subset(db,0,false,"WHERE pin!=''","")
         s.ids = []
         let options: Vec<str> = []
         let idx: u64 = 0
@@ -220,18 +222,19 @@ fn Settings.handle(mut s: Settings,tag: u64,db: u64) needs { Mac } {
     let idx = if tag>=120 && tag<=133 { g(sender,"indexOfSelectedItem") } else { 0u64 }
     if tag>=100 && tag<106 { s.page = tag-100 }
     else if tag>=120 && tag<=133 {
-        let keys = ["shortcut","mode","historySize","budgetIndex","sort","position","header","footMode","delayIndex","imageIndex","highlight","pinIndex","ignoreGroup","speed"]
+        let keys = ["shortcut","mode","retainedCount","retainedMBIndex","sort","position","header","footMode","delayIndex","imageIndex","highlight","pinIndex","ignoreGroup","speed"]
         let value = idx
-        if tag==122 { let sizes = [25u64,50,100,200,500,999];value = sizes[idx] }
-        if tag==123 { let sizes = [64u64,128,256,512,1024,2048];save("budget",sizes[idx]) }
+        if tag==122 { let sizes = [0u64,25,50,100,200,500,999];value = sizes[idx] }
+        if tag==123 { let sizes = [0u64,64,128,256,512,1024,2048];save("retainedMB",sizes[idx]) }
         if tag==128 { let times = [0u64,250,750,1500,3000];save("delay",times[idx]) }
         if tag==129 { let heights = [16u64,40,64,100];save("imageHeight",heights[idx]) }
         if tag==131 { s.pin = s.ids[idx] }
         else if tag==132 { s.group = idx }
         else { save(keys[tag-120],value) }
-    } else if tag>=140 && tag<=154 {
+    } else if tag>=140 && tag<=155 {
         let state = g(sender,"state")
-        if tag==154 {
+        if tag==155 { save("flashes",state) }
+        else if tag==154 {
             let service = g(cls("SMAppService"),"mainAppService")
             let ok = a(service,if state==1 { "registerAndReturnError:" } else { "unregisterAndReturnError:" },0)
             if !has(ok,1) { let _ = alert("Couldn’t update login items","Move LovelyClipboard to Applications and try again.","OK","") }
@@ -241,7 +244,7 @@ fn Settings.handle(mut s: Settings,tag: u64,db: u64) needs { Mac } {
     else if tag==181 { save("width",450);save("height",800) }
     else if tag==182 { let _ = toggle(db,s.pin);s.pin=0 }
     else if tag==183 {
-        if !editPin(s,db) { let _ = alert("Check the shortcut and content","Use a free letter from BCDEFGHIJKLMNORSTUXY and keep the content nonempty.","OK","");return }
+        if !editPin(s,db) { let _ = alert("Check the shortcut and content","Use a free letter from BCDEFGHIJKLMNORSTUXY and enter nonempty text.","OK","");return }
     } else if tag==184 { add(defaults(),ignoreKey(s.group),g(s.editor,"string")) }
     else if tag==185 { put(s.editor,"setString:",EXTRA);return }
     s.render(db)

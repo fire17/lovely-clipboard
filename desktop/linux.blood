@@ -43,7 +43,7 @@ pub fn click(widget: u64,op: u64) {
 @c_fn("lovely_gtk_text")
 pub fn received(pb: u64,text: u64,tag: u64) {
     provide { std.Unsafe } { provide { OS } {
-        if text!=0 && read("paused")==0 && tag==read("epoch") && call("strlen",text,0,0)<=134217728 {
+        if text!=0 && read("paused")==0 && tag==read("epoch") {
             let old=read("copy")
             if old!=0 { perform("g_free",old,0) }
             save("copy",call("g_strdup",text,0,0))
@@ -54,7 +54,7 @@ pub fn received(pb: u64,text: u64,tag: u64) {
 pub fn offered(pb: u64,targets: u64,n: i32,tag: u64) {
     provide { std.Unsafe } { provide { OS } {
         if n<=0 || read("paused")!=0 || tag!=read("epoch") { return }
-        if n>4096 || call("gtk_targets_include_text",targets,n.to_u64(),0)==0 { return }
+        if call("gtk_targets_include_text",targets,n.to_u64(),0)==0 { return }
         for name in ["x-kde-passwordManagerHint","application/x-keepassxc","application/x-kde-passwordManagerHint","org.nspasteboard.ConcealedType","org.nspasteboard.TransientType"] {
             let atom=OS.intern(addr("gdk_atom_intern"),"${name}\0",0)
             for i in 0..n.to_u64() {

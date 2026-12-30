@@ -1,0 +1,114 @@
+namespace clip
+fn loginService() -> u64 needs { Mac } { g(cls("SMAppService"),"mainAppService") }
+fn loginActive() -> bool needs { Mac } { g(loginService(),"status")==1 }
+fn enableLogin(on:bool) -> bool needs { Mac } {
+    let service=loginService()
+    if on && loginActive() { return true }
+    if !on && g(service,"status")==0 { return true }
+    has(a(service,if on { "registerAndReturnError:" } else { "unregisterAndReturnError:" },0),1)
+}
+fn registerOnce() needs { Mac } {
+    if pref("loginConfigured",0)==1 { return }
+    let installed=st(g(g(cls("NSBundle"),"mainBundle"),"bundlePath"))
+    if !installed.starts_with("/Applications/") && !installed.starts_with("${st(Mac.filename())}/Applications/") { return }
+    if g(loginService(),"status")==2 || enableLogin(true) { save("loginConfigured",1) }
+}
+fn Controller.flash(mut state:Controller,kind:u64) needs { Mac } {
+    if pref("flashes",1)==0 || state.bar==0 { return }
+    let name=match kind { 1=>"systemGreenColor",2=>"systemBlueColor",3=>"systemOrangeColor",_=>"systemRedColor" }
+    set(state.bar,"setContentTintColor:",color(name))
+    state.until=Mac.tick()+0.42
+}
+fn Controller.tray(mut state:Controller) needs { Mac } {
+    state.hide()
+    let menu=obj("NSMenu")
+    set(menu,"setAutoenablesItems:",0)
+    let labels=["Open history","Preferences…","Index details…","Pause recording","Skip next copy","Launch at login","Flash on clipboard activity","Clear unpinned…","Quit LovelyClipboard"]
+    for i in 0..labels.len() {
+        if i==3 || i==7 || i==8 { set(menu,"addItem:",g(cls("NSMenuItem"),"separatorItem")) }
+        let item=c(menu,"addItemWithTitle:action:keyEquivalent:",ns(labels[i]),sel("choose:"),ns(""))
+        target(item,60+i)
+        if (i==3 && state.paused) || (i==4 && state.skip) || (i==5 && loginActive()) || (i==6 && pref("flashes",1)==1) { set(item,"setState:",1) }
+    }
+    set(state.item,"popUpStatusItemMenu:",menu)
+}
+fn Controller.tools(mut state:Controller,tag:u64) needs { Mac } {
+    if tag==60 { state.open(3) }
+    if tag==61 { state.footer(1,0) }
+    if tag==62 || tag==186 {
+        if state.jobs.images==0 { showReport(report(state.db)) }
+        else { enqueue(state.jobs.images,state.jobs.idb,11,obj("NSMutableDictionary")) }
+    }
+    if tag==63 {
+        state.last=g(state.pb,"changeCount")
+        state.paused= !state.paused
+        state.skip=false
+        state.ready=0.0
+        if !state.testing { save("paused",tr(state.paused)) }
+        state.icon()
+        state.flash(if state.paused { 3 } else { 1 })
+    }
+    if tag==64 { state.skip= !state.skip;state.icon() }
+    if tag==65 && !state.testing {
+        if enableLogin(!loginActive()) { save("loginConfigured",1) }
+        else { let _=alert("Login item unavailable","Check Login Items under General in System Settings.","OK","") }
+    }
+    if tag==66 && !state.testing { save("flashes",1-pref("flashes",1)) }
+    if tag==67 { state.footer(0,0) }
+    if tag==68 { state.quit=true }
+    if tag>=63 && tag<=66 && has(g(state.prefs.win,"isVisible"),1) { state.prefs.render(state.db) }
+}
+fn fileBytes(file:str) -> u64 needs { Mac } {
+    number(b(g(cls("NSFileManager"),"defaultManager"),"attributesOfItemAtPath:error:",ns(file),0),"NSFileSize")
+}
+fn report(db:u64) -> str needs { Mac } {
+    let _=sql(db,"BEGIN")
+    let count=scalar(db,"SELECT COUNT(*) FROM clips")
+    let pins=scalar(db,"SELECT COUNT(*) FROM clips WHERE pin!=''")
+    let imports=scalar(db,"SELECT COUNT(*) FROM imported")
+    let expected=scalar(db,"SELECT value FROM state WHERE key='maccyCount'")
+    let labels=scalar(db,"SELECT COALESCE(SUM(length(CAST(title AS BLOB))+length(CAST(alias AS BLOB))),0) FROM clips")
+    let meta=scalar(db,"SELECT sum(pgsize) FROM dbstat WHERE name IN ('clips','timeline','fingerprint','imported')")
+    let large=scalar(db,"SELECT COALESCE(SUM(bytes),0) FROM clips WHERE folder!=''")
+    let content=scalar(db,"SELECT total FROM tally")
+    let file=Mac.dbPath(db,c"main").to_str() ?? ""
+    let dbSize=fileBytes(file)
+    let wal=fileBytes("${file}-wal")
+    let mean=if count>0 { meta/count } else { 0u64 }
+    let details="${count} entries  ·  ${pins} pins  ·  ${imports}/${expected} migrated from Maccy\n"
+    let types=["Text and rich content","Images","File groups"]
+    for i in 0..3 {
+        let q=query(db,"SELECT COUNT(*),COALESCE(SUM(bytes),0) FROM clips WHERE kind=${i}")
+        if Mac.step(q)==100 { details.push("\n${types[i]}    ${Mac.intCol(q,0)} entries    ${Mac.intCol(q,1)} B") }
+        let _=Mac.finish(q)
+    }
+    let _=sql(db,"COMMIT")
+    details.push("\n\nSearchable titles and aliases    ${labels} B")
+    if meta!=0 { details.push("\nIndex and metadata pages    ${meta} B  ·  ${mean} B/entry") }
+    else { details.push("\nPage breakdown unavailable on this SQLite build.") }
+    details.push("\nContent    ${content} B  ·  ${large} B in separate files\nDatabase including index    ${dbSize} B\nWrite-ahead log    ${wal} B")
+    details.push("\n\nSearch uses titles and aliases. Bodies stay out of the index. New text titles use the first 256 UTF-16 units. No OCR or file contents are indexed.")
+    details
+}
+fn showReport(text:str) needs { Mac } {
+    set(app(),"activateIgnoringOtherApps:",1)
+    let _=alert("LovelyClipboard · Index details",text,"Done","")
+}
+fn info(rows:bool) -> u8 needs { Mac,std.sys.Stdio } {
+    let db=readonly("${homeDir()}/History.sqlite3")
+    if db==0 { std.sys.Stdio.eprintln("No readable LovelyClipboard history.");return 1 }
+    if !rows { outLine(report(db)) }
+    else {
+        outLine("id\tkind\tpinned\tuses\tindexed_utf8_bytes\tpayload_bytes\texternal\tlast_used_us\tapplication")
+        let q=query(db,"SELECT id,kind,pin!='',hits,length(CAST(title AS BLOB))+length(CAST(alias AS BLOB)),bytes,folder!='',seen,source FROM clips ORDER BY id DESC")
+        while Mac.step(q)==100 {
+            let source=std.text.replace(std.text.replace(column(q,8),"\n"," "),"\t"," ")
+            let kinds=["text","image","files"]
+            outLine("${Mac.intCol(q,0)}\t${kinds[limit(Mac.intCol(q,1),2)]}\t${Mac.intCol(q,2)}\t${Mac.intCol(q,3)}\t${Mac.intCol(q,4)}\t${Mac.intCol(q,5)}\t${Mac.intCol(q,6)}\t${Mac.intCol(q,7)}\t${source}")
+        }
+        let _=Mac.finish(q)
+    }
+    let _=Mac.close(db)
+    0
+}
+fn outLine(s:str) needs { std.sys.Stdio } { try { std.sys.Stdio.write_out("${s}\n")? } catch { _ => () } }

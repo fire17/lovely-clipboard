@@ -37,7 +37,7 @@ fn filter(entries: Vec<Entry>,q: str,mode: u64) -> Vec<Find> needs { Mac } {
             }
             if score!=0 {
                 if e.pin!="" { pinCount += 1 }
-                found.push(Find { index: i,score,key: e.pin.clone() })
+                found.push(Find { index: i,score,key: if e.pin.starts_with("#") { "".clone() } else { e.pin.clone() } })
             }
         }
         if found.len()>0 {

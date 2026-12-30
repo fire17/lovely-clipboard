@@ -5,7 +5,7 @@ struct Controller {
     ui: Popup = Popup {}, prefs: Settings = Settings {}
     quit: bool = false, paused: bool = false, skip: bool = false, testing: bool = false
     interval: f64 = 0.1, ready: f64 = 0.0, lastActive: u64 = 0, pasteAt: f64 = 0.0, pasteChange: u64 = 0
-    warned: bool = false, shown: bool = false
+    until: f64 = 0.0, warned: bool = false, shown: bool = false
 }
 fn Controller.icon(mut state: Controller) needs { Mac } {
     let name = if state.paused { "pause.circle" } else if state.skip { "forward.end" } else { "list.clipboard" }
@@ -24,6 +24,7 @@ fn Controller.icon(mut state: Controller) needs { Mac } {
 }
 fn Controller.configure(mut state: Controller) needs { Mac } {
     state.policy = policy()
+    if state.paused { state.last=g(state.pb,"changeCount") }
     state.paused = pref("paused",0)==1
     let speeds = [0.05f64,0.1,0.25,0.5,1.0]
     state.interval = speeds[limit(pref("speed",1),4)]
@@ -67,7 +68,7 @@ fn Controller.refresh(mut state: Controller) needs { Mac } {
         state.ui.load(state.db,0)
         state.ui.layout(state.db,state.bar,true)
     }
-    state.icon()
+    if pref("recent",0)==1 { state.icon() }
 }
 fn Controller.poll(mut state: Controller) needs { Mac } {
     let now = g(state.pb,"changeCount")
@@ -81,9 +82,10 @@ fn Controller.poll(mut state: Controller) needs { Mac } {
     if capture(state.db,state.pb,source,state.policy)!=0 { state.refresh() }
 }
 fn Controller.open(mut state: Controller,tag: u64) needs { Mac } {
+    if tag==1 && (g(g(app(),"currentEvent"),"type")==4 || has(modifiers(),CTRL)) { state.tray();return }
     if tag==1 && has(modifiers(),OPT) {
         if has(modifiers(),SHIFT) { state.skip = !state.skip }
-        else { state.paused = !state.paused;state.skip=false;if !state.testing { save("paused",tr(state.paused)) } }
+        else { state.last = g(state.pb,"changeCount");state.paused = !state.paused;state.skip=false;if !state.testing { save("paused",tr(state.paused)) } }
         state.icon()
         return
     }
@@ -153,6 +155,7 @@ fn Controller.restore(mut state: Controller,id: u64,items: u64,strip: bool,willP
         enqueue(state.jobs.writers,state.jobs.wdb,4,j)
     } else { let _ = sql(state.db,"UPDATE clips SET seen=${stamp()},hits=hits+1 WHERE id=${id}") }
     if pref("recent",0)==1 { state.icon() }
+    state.flash(2)
     if !willPaste || state.testing { return }
     if Mac.trusted()!=0 { state.pasteChange=state.last;state.pasteAt=Mac.tick()+0.025 }
     else if !state.warned {
@@ -165,6 +168,12 @@ fn Controller.modify(mut state: Controller,pin: bool) needs { Mac } {
     if i>=state.ui.matches.len() { return }
     let id = state.ui.entries[state.ui.matches[i].index].id
     if pin {
+        if state.jobs.writers!=0 {
+            let j=obj("NSMutableDictionary")
+            add(j,"id",num(id))
+            enqueue(state.jobs.writers,state.jobs.wdb,9,j)
+            return
+        }
         if !toggle(state.db,id) { let _ = alert("No pin shortcuts left","Unpin an item to make room.","OK","");return }
         state.ui.query=""
         put(state.ui.search,"setStringValue:","")
@@ -285,7 +294,8 @@ fn Controller.handle(mut state: Controller,tag: u64) needs { Mac } {
             let flags = if tag==40 { if cmd==CMD { OPT } else { CMD } } else if (tag==42)!=(pref("plain",0)==1) { cmd+SHIFT } else { cmd }
             state.choose(state.ui.selected,flags)
         }
-    } else if tag>=100 {
+    } else if (tag>=60 && tag<=68) || tag==186 { state.tools(tag) }
+    else if tag>=100 {
         state.prefs.handle(tag,state.db)
         state.configure()
         if (tag==122 || tag==123) && state.jobs.writers!=0 { enqueue(state.jobs.writers,state.jobs.wdb,7,obj("NSMutableDictionary")) }
@@ -293,15 +303,17 @@ fn Controller.handle(mut state: Controller,tag: u64) needs { Mac } {
 }
 fn Controller.pump(mut state: Controller) needs { Mac } {
     let now = Mac.tick()
+    if state.until>0.0 && now>=state.until { state.until=0.0;set(state.bar,"setContentTintColor:",0) }
     if now>=state.ready {
-        state.poll()
-        state.ready=now+state.interval
+        if !state.paused { state.poll() }
+        state.ready=now+if state.paused && !state.shown { 1.0 } else { state.interval }
     }
     if state.pasteAt>0.0 && now>=state.pasteAt {
         state.pasteAt=0.0
         if state.lastActive==g(g(workspace(),"frontmostApplication"),"processIdentifier") && state.pasteChange==g(state.pb,"changeCount") { paste() }
     }
     let wait = if state.pasteAt>0.0 { state.pasteAt-now } else { state.ready-now }
+    if state.until>0.0 && now+wait>state.until { wait=state.until-now }
     let ev = waitEvent(clamp(wait,0.0,1.0))
     if ev!=0 && !state.event(ev) { set(app(),"sendEvent:",ev) }
     state.finishJobs()

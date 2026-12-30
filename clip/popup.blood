@@ -56,6 +56,7 @@ fn Popup.dismiss(mut ui: Popup) needs { Mac } {
         }
     }
     erase(ui.content)
+    ui.cue=0
     ui.entries = []
     ui.matches = []
     ui.rows = []
@@ -315,7 +316,7 @@ fn Popup.show(mut ui: Popup,db: u64,bar: u64,pos: u64) needs { Mac } {
     ui.footer = pref("footMode",0)==1
     ui.compact = pref("footMode",0)==0
     ui.symbols = pref("symbols",1)==1
-    ui.icons = pref("icons",1)==1
+    ui.icons = pref("icons",0)==1
     ui.headerMode = pref("header",0)
     ui.highlight = pref("highlight",0)
     ui.imageHeight = pref("imageHeight",40).to_f64()
@@ -378,7 +379,7 @@ fn Popup.updatePreview(mut ui: Popup,db: u64) needs { Mac } {
 fn Popup.explain(ui: Popup) needs { Mac } {
     if !ui.compact || ui.cue==0 { return }
     let paused = pref("paused",0)==1
-    let willPaste = (pref("paste",1)==1)!=has(ui.mods,OPT)
+    let willPaste = has(ui.mods,SHIFT) || ((pref("paste",1)==1)!=has(ui.mods,OPT))
     let plain = (pref("plain",0)==1)!=has(ui.mods,SHIFT)
     let action = if !willPaste || Mac.trusted()==0 { "Copy" } else if plain { "Paste plain text" } else { "Paste" }
     let pin = if ui.selected<ui.matches.len() && ui.entries[ui.matches[ui.selected].index].pin!="" { "Unpin" } else { "Pin" }

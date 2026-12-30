@@ -8,7 +8,7 @@ const TIFF: str = "public.tiff"
 const EXTRA: str = "Pasteboard generator type\nnet.antelle.keeweb\ncom.agilebits.onepassword\nde.petermaurer.TransientPasteboardType\ncom.typeit4me.clipping"
 
 struct Policy {
-    count: u64 = 999, budget: u64 = 268435456
+    count: u64 = 0, budget: u64 = 0
     text: bool = true, images: bool = true, files: bool = true
     types: str = "Pasteboard generator type\nnet.antelle.keeweb\ncom.agilebits.onepassword\nde.petermaurer.TransientPasteboardType\ncom.typeit4me.clipping"
     apps: str = "", patterns: str = "", allow: bool = false
@@ -18,7 +18,7 @@ fn option(k: str,fallback: str) -> str needs { Mac } {
     if p==0 { fallback.clone() } else { st(p) }
 }
 fn policy() -> Policy needs { Mac } {
-    Policy { count: pref("historySize",999), budget: pref("budget",256)*1048576,
+    Policy { count: pref("retainedCount",0), budget: pref("retainedMB",0)*1048576,
         text: pref("text",1)==1,images: pref("images",1)==1,files: pref("files",1)==1,
         types: option("types",EXTRA),apps: option("apps",""),patterns: option("patterns",""),allow: pref("allow",0)==1 }
 }
@@ -85,7 +85,7 @@ fn capture(db: u64,pb: u64,source: str,policy: Policy) -> u64 needs { Mac } {
     if blocked(policy,source) || ignored(g(pb,"types"),policy.types) { return 0 }
     let items = g(pb,"pasteboardItems")
     let n = g(items,"count")
-    if n==0 || n>1024 { return 0 }
+    if n==0 { return 0 }
     let records = obj("NSMutableArray")
     let kind: u64 = 0
     let total: u64 = 0
@@ -107,18 +107,18 @@ fn capture(db: u64,pb: u64,source: str,policy: Policy) -> u64 needs { Mac } {
             let len = g(data,"length")
             if len==0 { continue }
             total += len
-            if total>policy.budget || total>536870912 { return 0 }
+            if policy.budget>0 && total>policy.budget { return 0 }
             add(map,t,data)
         }
         if g(map,"count")==0 { continue }
-        if policy.patterns!="" && (total>8388608 || excludedText(readText(map),policy.patterns)) { return 0 }
+        if policy.patterns!="" && excludedText(readText(map),policy.patterns) { return 0 }
         set(records,"addObject:",map)
     }
     if g(records,"count")==0 || change!=g(pb,"changeCount") { return 0 }
     let text = previewText(records)
     if kind==0 && g(trim(text),"length")==0 { return 0 }
     if kind==2 && excludedText(text,policy.patterns) { return 0 }
-    let title = if kind==1 { "Image" } else { st(shorten(text,1000)) }
+    let title = if kind==1 { "Image" } else { st(shorten(text,256)) }
     record(db,records,title,source,kind,policy.count,policy.budget)
 }
 fn writeItems(pb: u64,items: u64,strip: bool,mark: bool) -> bool needs { Mac } {

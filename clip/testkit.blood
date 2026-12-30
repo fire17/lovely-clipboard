@@ -217,6 +217,14 @@ fn stress() -> u8 needs { Mac,std.sys.Stdio } {
         let _ = record(db,plain(text),text,"com.apple.TextEdit",0,999,268435456)
         Mac.pop(p)
     }
+    for i in 0..2 {
+        let j=obj("NSMutableDictionary")
+        add(j,"id",num(1))
+        enqueue(ctrl.jobs.writers,ctrl.jobs.wdb,9,j)
+        Mac.join(ctrl.jobs.writers,0,Mac.worker().raw())
+        ctrl.finishJobs()
+        assert scalar(db,"SELECT pin!='' FROM clips WHERE id=1")==1-i
+    }
     let built = footprint()
     let peak:u64 = 0
     let times:Vec<u64>=[]

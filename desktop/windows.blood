@@ -82,7 +82,7 @@ fn readText(win: u64,ignored: u32) -> str needs { Worker } {
     let mem=Worker.get(13)
     let size=Worker.size(mem)
     let result=""
-    if size>=2 && size<=67108864 {
+    if size>=2 {
         let addr=Worker.lock(mem)
         if addr!=0 {
             let buf=Vec.filled<u16>(size/2,0)

@@ -1,0 +1,72 @@
+namespace clip
+// This main replaces the application entry point in a temporary build only.
+// The test never touches NSPasteboard.general or live history.
+extern service Fixture {
+    fn fill(addr:u64,n:u64) = "arc4random_buf"
+}
+fn waitEvent(seconds: f64) -> u64 needs { Mac } {
+    let until = real(cls("NSDate"),"dateWithTimeIntervalSinceNow:",seconds)
+    d(app(),"nextEventMatchingMask:untilDate:inMode:dequeue:",std.u64.MAX,until,ns("kCFRunLoopDefaultMode"),1)
+}
+fn runSender(pb:u64,base:str) -> u8 needs { Mac, Fixture, std.sys.Stdio } {
+    let db=database("${base}/test.sqlite")
+    assert db!=0
+    let token=Mac.pool()
+    let data=a(cls("NSMutableData"),"dataWithLength:",67108864)
+    Fixture.fill(g(data,"mutableBytes"),67108864)
+    let expected=Mac.crc(0,g(data,"bytes"),67108864)
+    let item=obj("NSMutableDictionary")
+    add(item,"public.png",data)
+    let items=a(cls("NSArray"),"arrayWithObject:",item)
+    let before=Mac.tick()
+    let id=record(db,items,"Random bytes","test",1,999,268435456)
+    assert id!=0
+    let written=Mac.tick()
+    Mac.pop(token)
+    invalidate()
+    let t=Mac.tick()
+    let saved=readClip(db,id)
+    let mapped=Mac.tick()
+    assert writeItems(pb,saved,false,true)
+    let ready=Mac.tick()
+    let epoch=g(pb,"changeCount")
+    std.sys.Stdio.eprintln("Write ${(written-before)*1000.0} ms, mapping ${(mapped-t)*1000.0} ms, offer ${(ready-mapped)*1000.0} ms, footprint ${footprint()}")
+    std.sys.Stdio.eprintln("READY ${expected}")
+    while g(pb,"changeCount")==epoch && Mac.tick()-ready<15.0 {
+        let p=Mac.pool()
+        let ev=waitEvent(0.01)
+        if ev!=0 { set(app(),"sendEvent:",ev) }
+        Mac.pop(p)
+    }
+    std.sys.Stdio.eprintln("Sender footprint after delivery ${footprint()}")
+    let done=g(pb,"changeCount")!=epoch
+    call(pb,"releaseGlobally")
+    let _=Mac.close(db)
+    if done { 0 } else { 3 }
+}
+pub fn main() -> u8 {
+    provide { std.Unsafe } { provide { std.sys.Host, Mac, Fixture } {
+        let args=std.os.args()
+        if args.len()!=3 || !args[1].starts_with("LovelyClipboard-QA-") { return 2 }
+        let p=Mac.pool()
+        let _=app()
+        let _=delegate()
+        call(app(),"finishLaunching")
+        let pb=a(cls("NSPasteboard"),"pasteboardWithName:",ns(args[1]))
+        let status:u8=0
+        if args[0]=="send" { status=runSender(pb,args[2]) }
+        else {
+            let t=Mac.tick()
+            let bytes=a(pb,"dataForType:",ns(PNG))
+            let delivered=Mac.tick()
+            assert g(bytes,"length")==67108864
+            let crc=Mac.crc(0,g(bytes,"bytes"),67108864)
+            let verified=Mac.tick()
+            std.sys.Stdio.eprintln("Receiver request ${(delivered-t)*1000.0} ms, request plus full CRC read ${(verified-t)*1000.0} ms, checksum ${crc}")
+            if "${crc}"!=args[2] { status=4 }
+            call(pb,"clearContents")
+        }
+        Mac.pop(p)
+        status
+    } }
+}

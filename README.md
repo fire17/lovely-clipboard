@@ -22,3 +22,6 @@ The [Mac app](clip) uses AppKit and SQLite. For macOS 14 on Apple silicon, use L
 ## For agents
 
 Start with the example above. Read the relevant source and tests before changing anything. Use a scratch directory for generated outputs and report the revision, platform and observed result. Ask before accessing personal data, using paid services or enabling persistent integrations.
+
+[Platform controls, storage and build guide](Guide.md) · [Transfer test](Tests/Transfer.blood)
+
