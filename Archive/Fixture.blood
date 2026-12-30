@@ -1,0 +1,34 @@
+namespace clip
+
+// Optional integration test. This temporary executable uses the app storage
+// engine and an isolated database, never a pasteboard or app preferences.
+fn waitEvent(seconds: f64) -> u64 needs { Mac } { 0 }
+pub fn main() -> u8 {
+    provide { std.Unsafe } { provide { std.sys.Host,Mac } {
+        let args=std.os.args()
+        assert args.len()==2 && args[1].contains("/fixture.") && args[1].ends_with("/native/History.sqlite3")
+        let pool=Mac.pool()
+        let db=database(args[1])
+        assert db!=0
+        let small=plain("Native archive fixture · 雪 🌎")
+        let huge=obj("NSMutableDictionary")
+        add(huge,"public.png",a(cls("NSMutableData"),"dataWithLength:",2345678))
+        add(huge,TEXT,dataFor("Image description"))
+        let big=a(cls("NSArray"),"arrayWithObject:",huge)
+        if args[0]=="seed" {
+            assert record(db,small,"Native archive fixture","org.test",0,999,268435456)==1
+            assert record(db,big,"Image","org.test",1,999,268435456)==2
+            assert sql(db,"UPDATE clips SET seen=3")
+        } else {
+            assert args[0]=="check"
+            reclaim(db)
+            assert scalar(db,"SELECT count(*) FROM clips")==2
+            assert scalar(db,"SELECT count(*) FROM garbage")==0
+            assert has(a(small,"isEqualToArray:",readClip(db,3)),1)
+            assert has(a(big,"isEqualToArray:",readClip(db,4)),1)
+        }
+        let _=Mac.close(db)
+        Mac.pop(pool)
+        0
+    } }
+}
