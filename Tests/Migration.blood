@@ -1,0 +1,71 @@
+namespace clip
+
+// A temporary CLI uses the production importer with two explicit fixture paths.
+// Never call legacyFile(), path(), audit() or the system clipboard in this test.
+fn waitEvent(seconds: f64) -> u64 needs { Mac } { 0 }
+
+pub fn main() -> u8 {
+    provide { std.Unsafe } { provide { std.sys.Host,Mac } {
+        let args=std.os.args()
+        assert args.len()==1 && args[0].contains("/LovelyClipboard-import.")
+        let source="${args[0]}/Storage.sqlite"
+        let dest="${args[0]}/History.sqlite3"
+        let pool=Mac.pool()
+        let first=database(dest)
+        assert first!=0
+        // Interrupt after a pin commits. The next launch must finish exactly once.
+        assert sql(first,"CREATE TRIGGER interrupt BEFORE INSERT ON clips WHEN NEW.title='Image' BEGIN SELECT RAISE(ABORT,'fixture interruption'); END")
+        assert !migrate(first,source)
+        assert scalar(first,"SELECT count(*) FROM imported")==1
+        assert scalar(first,"SELECT count(*) FROM clips")==1
+        assert scalar(first,"SELECT count(*) FROM state WHERE key='maccyComplete'")==0
+        assert sql(first,"DROP TRIGGER interrupt")
+        let _=Mac.close(first)
+
+        let db=database(dest)
+        assert db!=0
+        // Pending payloads are protected until the import finishes.
+        reclaim(db)
+        assert scalar(db,"SELECT count(*) FROM garbage")==1
+        assert migrate(db,source)
+        reclaim(db)
+        assert scalar(db,"SELECT count(*) FROM imported")==3
+        assert scalar(db,"SELECT count(*) FROM clips")==3
+        assert scalar(db,"SELECT count(*) FROM bodies")==3
+        assert scalar(db,"SELECT count(*) FROM garbage")==0
+        assert scalar(db,"SELECT count(*) FROM clips WHERE title='Note · 雪' AND source='org.synthetic' AND pin='b' AND hits=7 AND created=978307201000000 AND seen=978307203000000")==1
+        let pinned=scalar(db,"SELECT local FROM imported WHERE original=21")
+        let expected=plain("Test · 雪")
+        add(at(expected,0),RTF,dataFor("Format"))
+        assert has(a(expected,"isEqualToArray:",readClip(db,pinned)),1)
+        let image=scalar(db,"SELECT local FROM imported WHERE original=22")
+        assert g(val(at(readClip(db,image),0),PNG),"length")==300001
+        let fallback=scalar(db,"SELECT local FROM imported WHERE original=23")
+        assert has(a(plain("Title only"),"isEqualToArray:",readClip(db,fallback)),1)
+
+        // A frequent item starts hot. First-use text stays in the recent cache,
+        // while the large external payload bypasses both in-memory tiers.
+        assert a(hot(),"objectForKey:",num(pinned))!=0
+        assert a(warm(),"objectForKey:",num(fallback))!=0
+        assert a(hot(),"objectForKey:",num(fallback))==0
+        assert a(hot(),"objectForKey:",num(image))==0
+        assert a(warm(),"objectForKey:",num(image))==0
+        assert sql(db,"UPDATE clips SET hits=2 WHERE id=${fallback}")
+        let _=readClip(db,fallback)
+        assert a(hot(),"objectForKey:",num(fallback))!=0
+        invalidate()
+        assert a(hot(),"objectForKey:",num(fallback))==0
+        assert has(a(expected,"isEqualToArray:",readClip(db,pinned)),1)
+
+        // Removing a migrated item must not resurrect it on a later launch.
+        assert sql(db,"DELETE FROM clips WHERE id=${pinned}")
+        let _=Mac.close(db)
+        let last=database(dest)
+        assert last!=0 && migrate(last,source)
+        assert scalar(last,"SELECT count(*) FROM clips")==2
+        assert scalar(last,"SELECT count(*) FROM clips WHERE pin='b'")==0
+        let _=Mac.close(last)
+        Mac.pop(pool)
+        0
+    } }
+}

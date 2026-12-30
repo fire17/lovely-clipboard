@@ -1,27 +1,37 @@
 # LovelyClipboard
 
-Keep a searchable clipboard history close at hand. Inspect the Mac app and experimental desktop ports.
+Search, pin and reuse clipboard history from the menu bar or tray. LovelyClipboard is written in [Love](https://github.com/fire17/Love/tree/love/love) and uses native desktop APIs. Built apps run without the compiler.
 
-[Love Apps](https://github.com/fire17/love-apps) · [Love language and SDK](https://github.com/fire17/Love/tree/love/love)
+[Guide](Guide.md) · [Build](Guide.md#build-from-source) · [Benchmarks and test scope](Verification.md) · [Encrypted archives](Archive/README.md) · [Love Apps](https://github.com/fire17/love-apps)
 
-## Try it
+| Platform | Open history | Capture and restore |
+| --- | --- | --- |
+| macOS 14+ on Apple silicon | Control Shift Command C | Text, rich text, images and file references. Optional automatic paste. |
+| Windows x64, experimental | Ctrl Alt Shift C | Plain text. Tested under Wine. |
+| Linux x64, experimental | Tray or task switcher | Plain text. Tested with GTK 3 on X11. |
 
-Read the storage and search code. Test with synthetic items and explain what survives a restart.
+**Before first launch** · Recording and launch at login start enabled. The Mac app automatically imports active Maccy history once, using a read-only connection. Both apps can run together. Use the tray to pause recording, change startup settings or inspect the index.
 
-From this checkout, with the prerequisites below in place, run
+History stays **unencrypted on disk** with no default retention limit. Review the [privacy and storage guide](Guide.md#privacy-and-limits). The optional archive utility requires an explicit backup command and a separate personal private repository. Keep history, keys and backups out of this source repository.
+
+## Try the tests
+
+On macOS, follow the [toolchain instructions](Guide.md#build-from-source). Run the compiler checks and the native clipboard tests with synthetic data.
 
 ```sh
+export OUTPUT_DIR="$(mktemp -d)"
+./build.command check
 ./build.command test
+./build.command
+"$OUTPUT_DIR/LovelyClipboard.app/Contents/MacOS/LovelyClipboard" --test
 ```
 
-The native ports differ. Avoid the system clipboard during tests. Treat history as sensitive local data.
-
-The [Mac app](clip) uses AppKit and SQLite. For macOS 14 on Apple silicon, use LLVM 20 and the Love SDK. Set LOVE_COMPILER to the absolute compiler path and run `./build.command` after testing. See [desktop/build.command](desktop/build.command) for the experimental Zig cross-builds. Review storage and exclusion settings before using real clipboard data. See [Maccy attribution](Maccy-LICENSE).
-
+The native test uses a private pasteboard and temporary database. For more coverage, see the [migration test](Tests/migration.command), [large-transfer test](Tests/transfer.command), [archive simulation](Archive/README.md#local-tests) and [reproduction steps](Verification.md#reproduce-the-lovelyclipboard-checks).
 
 ## For agents
 
 Start with the example above. Read the relevant source and tests before changing anything. Use a scratch directory for generated outputs and report the revision, platform and observed result. Ask before accessing personal data, using paid services or enabling persistent integrations.
 
-[Platform controls, storage and build guide](Guide.md) · [Transfer test](Tests/Transfer.blood)
+## Acknowledgments
 
+[Maccy 2.6.1](https://github.com/p0deje/Maccy/releases/tag/2.6.1) informed the behavior and benchmark comparisons. See the [Maccy license](Maccy-LICENSE), [runtime license](LICENSE) and [third-party notices](THIRD-PARTY-NOTICES.md).
