@@ -66,6 +66,7 @@ fn Controller.hide(mut state: Controller) needs { Mac } {
 fn Controller.refresh(mut state: Controller) needs { Mac } {
     if state.shown {
         state.ui.load(state.db,0)
+        if state.ui.large && state.ui.query!="" { state.findPage(0) }
         state.ui.layout(state.db,state.bar,true)
     }
     if pref("recent",0)==1 { state.icon() }
@@ -144,6 +145,9 @@ fn Controller.choose(mut state: Controller,i: u64,flags: u64) needs { Mac } {
     } else { state.restore(id,readClip(state.db,id),strip,willPaste) }
 }
 fn Controller.restore(mut state: Controller,id: u64,items: u64,strip: bool,willPaste: bool) needs { Mac } {
+    if !state.testing && g(items,"count")==1 && g(val(at(items,0),primaryKey(items)),"length")>536870912 {
+        if alert("Large clipboard transfer","This Mac may reject a transfer this large. Saving the data to a file preserves its original bytes.","Save as File…","Try Clipboard") { state.exportFile(items);return }
+    }
     if !writeItems(state.pb,items,strip,true) {
         let _ = alert("Couldn’t restore this copy","The item could not be read. Try another one.","OK","")
         return
@@ -205,6 +209,8 @@ fn Controller.key(mut state: Controller,key: u64,flags: u64,letter: str) -> bool
     else if ctrl && key==32 { put(state.ui.search,"setStringValue:","") }
     else if ctrl && key==13 { set(g(state.ui.window,"firstResponder"),"deleteWordBackward:",0) }
     else if ctrl && key==4 { set(g(state.ui.window,"firstResponder"),"deleteBackward:",0) }
+    else if (key==121 || (key==125 && i+1==n)) && state.movePage(true) { return true }
+    else if (key==116 || (key==126 && i==0)) && state.movePage(false) { return true }
     else if key==125 || key==126 || key==121 || key==116 || (ctrl && (key==45 || key==38 || key==35 || key==40)) {
         if count==0 { return true }
         let down = key==125 || key==121 || key==45 || key==38
@@ -255,9 +261,10 @@ fn Controller.event(mut state: Controller,ev: u64) -> bool needs { Mac } {
             state.ui.scroll -= delta*if has(g(ev,"hasPreciseScrollingDeltas"),1) { 1.0 } else { 24.0 }
             if state.ui.scroll>=20.0 || state.ui.scroll<=-20.0 {
                 let old = state.ui.offset
+                if old==0 && state.ui.scroll<0.0 && state.movePage(false) { state.ui.scroll=0.0;return true }
                 state.ui.offset=clamp(old.to_f64()+state.ui.scroll/20.0,0.0,state.ui.matches.len().to_f64()).to_u64()
                 state.ui.scroll=0.0
-                if old!=state.ui.offset { state.ui.layout(state.db,state.bar,false) }
+                if old!=state.ui.offset { state.ui.layout(state.db,state.bar,false);if old==state.ui.offset && delta<0.0 { let _=state.movePage(true) } }
             }
             return true
         }
@@ -267,7 +274,7 @@ fn Controller.event(mut state: Controller,ev: u64) -> bool needs { Mac } {
             if t==1 { state.choose(i,g(ev,"modifierFlags")) }
             else if t==3 && i<state.ui.matches.len() {
                 let menu = obj("NSMenu")
-                let names = ["Copy","Paste","Paste Without Formatting","Pin or Unpin","Delete"]
+                let names = ["Copy","Paste","Paste Without Formatting","Pin or Unpin","Delete","Save as File…"]
                 for j in 0..names.len() {
                     let item = c(menu,"addItemWithTitle:action:keyEquivalent:",ns(names[j]),sel("choose:"),ns(""))
                     target(item,40+j)
@@ -287,6 +294,12 @@ fn Controller.handle(mut state: Controller,tag: u64) needs { Mac } {
     if tag==0 { return }
     if tag<=3 { state.open(tag) }
     else if tag>=30 && tag<34 { state.footer(tag-30,modifiers()) }
+    else if tag==45 && state.ui.selected<state.ui.matches.len() && state.jobs.readers!=0 {
+        let j=obj("NSMutableDictionary")
+        add(j,"id",num(state.ui.entries[state.ui.matches[state.ui.selected].index].id))
+        state.hide()
+        enqueue(state.jobs.readers,state.jobs.rdb,13,j)
+    }
     else if tag>=40 && tag<45 {
         if tag>=43 { state.modify(tag==43) }
         else {
@@ -325,7 +338,7 @@ fn Controller.pump(mut state: Controller) needs { Mac } {
             let q = st(g(state.ui.search,"stringValue"))
             let rect = frame(state.ui.window)
             let changed = q!=state.ui.query
-            if changed { state.ui.query=q;state.ui.filterRows(0) }
+            if changed { state.ui.query=q;state.findPage(0) }
             let resized = rect.w!=state.ui.width || rect.h!=state.ui.height
             if resized {
                 state.ui.width = clamp(rect.w,290.0,1600.0)

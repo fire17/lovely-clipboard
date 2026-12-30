@@ -122,3 +122,54 @@ fn migrate(db:u64,file:str) -> bool needs { Mac } {
     if step!=101 || n!=total { return false }
     sql(db,"INSERT OR REPLACE INTO state VALUES ('maccyComplete',1)")
 }
+
+fn audit() -> u8 needs { Mac,std.sys.Stdio } {
+    let old=readonly(legacyFile())
+    let db=readonly("${homeDir()}/History.sqlite3")
+    if old==0 || db==0 { return 2 }
+    let q=query(old,"SELECT Z_PK,coalesce(ZPIN,''),ZNUMBEROFCOPIES,cast((ZFIRSTCOPIEDAT+978307200)*1000000 as integer),cast((ZLASTCOPIEDAT+978307200)*1000000 as integer),coalesce(ZAPPLICATION,''),coalesce(ZTITLE,'') FROM ZHISTORYITEM ORDER BY Z_PK")
+    let checked:u64=0
+    let formats:u64=0
+    let total:u64=0
+    let pins:u64=0
+    let changed:u64=0
+    let missing:u64=0
+    let status=Mac.step(q)
+    while status==100 {
+        let token=Mac.pool()
+        let pk=Mac.intCol(q,0)
+        let local=query(db,"SELECT id,pin,hits,created,seen,source,title FROM clips JOIN imported ON id=local WHERE original=${pk}")
+        if Mac.step(local)==100 {
+            let current=readClip(db,Mac.intCol(local,0))
+            let key=column(q,1)
+            if key!="" { pins+=1 }
+            if key!=column(local,1) || Mac.intCol(q,2)!=Mac.intCol(local,2) || Mac.intCol(q,3)!=Mac.intCol(local,3) || Mac.intCol(q,4)!=Mac.intCol(local,4) || column(q,5)!=column(local,5) || (column(q,6)!="" && column(q,6)!=column(local,6)) { changed+=1 }
+            let types=query(old,"SELECT ZTYPE,ZVALUE FROM ZHISTORYITEMCONTENT WHERE ZITEM=${pk} ORDER BY Z_PK")
+            let pos:u64=0
+            let keys=obj("NSMutableSet")
+            let step=Mac.step(types)
+            while step==100 {
+                let kind=column(types,0)
+                if contains(keys,kind) { pos+=1;call(keys,"removeAllObjects") }
+                set(keys,"addObject:",ns(kind))
+                let value=if pos<g(current,"count") { val(at(current,pos),kind) } else { 0u64 }
+                let size=Mac.size(types,1).to_u64()
+                if value==0 || g(value,"length")!=size || (size>0 && Mac.equal(Mac.blob(types,1),g(value,"bytes"),size)!=0) { missing+=1 }
+                total+=size
+                formats+=1
+                step=Mac.step(types)
+            }
+            if step!=101 { missing+=1 }
+            let _=Mac.finish(types)
+            checked+=1
+        } else { missing+=1 }
+        let _=Mac.finish(local)
+        Mac.pop(token)
+        status=Mac.step(q)
+    }
+    let _=Mac.finish(q)
+    let _=Mac.close(db)
+    let _=Mac.close(old)
+    outLine("Compared ${checked} entries, ${pins} pins, ${formats} formats and ${total} bytes. Metadata differences ${changed}. Missing or changed data ${missing}.")
+    if missing==0 && status==101 && changed==0 { 0 } else { 1 }
+}

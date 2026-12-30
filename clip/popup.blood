@@ -5,6 +5,7 @@ struct Row {
     index: u64,root: u64,text: u64,hint: u64,top: f64,h: f64
 }
 struct Popup {
+    scan:u64=0,page:u64=0,more:bool=false,large:bool=false
     recycled: u64 = 0, ticket: u64 = 0, window: u64 = 0, header: u64 = 0, search: u64 = 0, content: u64 = 0, title: u64 = 0
     entries: Vec<Entry> = [], matches: Vec<Find> = [], rows: Vec<Row> = []
     query: str = "", selected: u64 = NONE, offset: u64 = 0, scroll: f64 = 0.0
@@ -57,6 +58,7 @@ fn Popup.dismiss(mut ui: Popup) needs { Mac } {
     }
     erase(ui.content)
     ui.cue=0
+    ui.cancelScan()
     ui.entries = []
     ui.matches = []
     ui.rows = []
@@ -67,8 +69,7 @@ fn Popup.dismiss(mut ui: Popup) needs { Mac } {
     ui.scroll = 0.0
 }
 fn Popup.load(mut ui: Popup,db: u64,keep: u64) needs { Mac } {
-    ui.entries = list(db,pref("sort",0),pref("bottom",0)==1)
-    ui.filterRows(keep)
+    ui.unfiltered(db,0,keep)
 }
 fn Popup.filterRows(mut ui: Popup,keep: u64) needs { Mac } {
     ui.matches = filter(ui.entries,ui.query,ui.mode)
@@ -237,7 +238,7 @@ fn Popup.layout(mut ui: Popup,db: u64,bar: u64,follow: bool) needs { Mac } {
     ui.ticket = Mac.keep(a(cls("NSProgress"),"progressWithTotalUnitCount:",1))
     let top = head
     if n==0 {
-        let v = label(ui.content,if ui.query!="" { "No matches" } else { "Copy text, an image or a file to see it here." },r(10.0,ui.height-head-35.0,ui.width-20.0,17.0),13.0,color("secondaryLabelColor"))
+        let v = label(ui.content,if ui.scan!=0 { "Searching history…" } else if ui.query!="" { "No matches" } else { "Copy text, an image or a file to see it here." },r(10.0,ui.height-head-35.0,ui.width-20.0,17.0),13.0,color("secondaryLabelColor"))
         set(v,"setAlignment:",1)
     }
     let end = ui.height-ui.foot()
@@ -383,6 +384,6 @@ fn Popup.explain(ui: Popup) needs { Mac } {
     let plain = (pref("plain",0)==1)!=has(ui.mods,SHIFT)
     let action = if !willPaste || Mac.trusted()==0 { "Copy" } else if plain { "Paste plain text" } else { "Paste" }
     let pin = if ui.selected<ui.matches.len() && ui.entries[ui.matches[ui.selected].index].pin!="" { "Unpin" } else { "Pin" }
-    let hint = if paused { "History paused" } else if ui.matches.len()==0 { "" } else if ui.width<340.0 { "${action}  ↩" } else { "${pin}  ⌥P      ${action}  ↩" }
+    let hint = if ui.scan!=0 { "Searching…" } else if ui.page>0 || ui.more { "Page ${ui.page/PAGE+1}    PgUp / PgDn" } else if paused { "History paused" } else if ui.matches.len()==0 { "" } else if ui.width<340.0 { "${action}  ↩" } else { "${pin}  ⌥P      ${action}  ↩" }
     put(ui.cue,"setStringValue:",hint)
 }

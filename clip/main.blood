@@ -65,11 +65,13 @@ pub fn main() -> u8 {
         let mode = if args.len()>0 { args[0].clone() } else { "" }
         let p = Mac.pool()
         if mode=="--stats" || mode=="--index" { let result=info(mode=="--index");Mac.pop(p);return result }
+        if mode=="--login-status" { outLine("login service status ${g(loginService(),"status")}");Mac.pop(p);return 0 }
+        if mode=="--verify-import" { let result=audit();Mac.pop(p);return result }
         let _ = app()
         let _ = delegate()
         setupMenu()
         call(app(),"finishLaunching")
-        let status = if mode=="--stress" { stress() } else if mode=="--bench" { bench() } else if mode=="--test" { tests() } else { live(mode) }
+        let status = if mode=="--capacity" { capacity() } else if mode=="--stress" { stress() } else if mode=="--bench" { bench() } else if mode=="--test" { tests() } else { live(mode) }
         Mac.pop(p)
         status
     } }

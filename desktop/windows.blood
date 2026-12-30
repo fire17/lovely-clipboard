@@ -2,6 +2,20 @@ namespace desktop
 @derive(Copy)
 @repr(C) struct Message { hwnd: u64,kind: u32,pad: u32,w: u64,l: u64,time: u32,x: i32,y: i32,extra: u32 }
 extern service OS {
+    fn tray(op:u32,mut data:TrayData) -> i32 = "Shell_NotifyIconW"
+    fn make(inst:u64,w:i32,h:i32,planes:u8,bits:u8,@ptr mask:[u16],@ptr color:[u32]) -> u64 = "CreateIcon"
+    fn destroy(icon:u64) -> i32="DestroyIcon"
+    fn cursor(mut xy:Cursor) -> i32="GetCursorPos"
+    fn menu() -> u64="CreatePopupMenu"
+    fn entry(h:u64,flags:u32,id:u64,@ptr s:[u16]) -> i32="AppendMenuW"
+    fn popup(h:u64,flags:u32,x:i32,y:i32,z:i32,win:u64,r:u64) -> i32="TrackPopupMenu"
+    fn drop(h:u64) -> i32="DestroyMenu"
+    fn after(h:u64,id:u64,ms:u32,cb:u64) -> u64="SetTimer"
+    fn cancel(h:u64,id:u64) -> i32="KillTimer"
+    fn modulePath(h:u64,@ptr mut path:[u16],size:u32) -> u32="GetModuleFileNameW"
+    fn store(h:u64,@ptr key:[u16],@ptr name:[u16],kind:u32,@ptr data:[u16],size:u32) -> i32="RegSetKeyValueW"
+    fn erase(h:u64,@ptr key:[u16],@ptr name:[u16]) -> i32="RegDeleteKeyValueW"
+    fn taskbarMessage(@ptr name:[u16]) -> u32="RegisterWindowMessageW"
     fn init() -> i32 = "SetProcessDPIAware"
     fn create(ext: u32,@ptr cls: [u16],@ptr name: [u16],style: u32,x: i32,y: i32,w: i32,h: i32,parent: u64,menu: u64,instance: u64,param: u64) -> u64 = "CreateWindowExW"
     fn module(s: u64) -> u64 = "GetModuleHandleW"
@@ -97,6 +111,10 @@ fn readText(win: u64,ignored: u32) -> str needs { Worker } {
 @c_fn("lovely_winproc")
 pub fn windowProc(win: u64,msg: u32,w: u64,l: u64) -> u64 {
     provide { std.Unsafe } { provide { OS } {
+        if msg==0x8002 {
+            if l==0x0202 || l==0x0205 { let _=OS.post(win,0x8001,if l==0x0202 { 10 } else { 19 },0) }
+            return 0
+        }
         if msg==273 {
             let id=w & 65535
             let code=w >> 16
@@ -128,7 +146,7 @@ fn render(list: u64,h: History) needs { OS } {
     let _=OS.send(list,11,1,0)
     let _=OS.send(list,0x0f,0,0)
 }
-fn run(smoke: bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Reply>) -> u8 needs { OS, Worker, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } {
+fn run(smoke: bool,login:bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Reply>) -> u8 needs { OS, Worker, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } {
     let _=OS.init()
     let lock=wide("Local\\LovelyClipboard")
     let token=OS.mutex(0,1,lock.view_of())
@@ -166,10 +184,24 @@ fn run(smoke: bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Reply>) -> u8
         h.manage(4)
         return checkWorker(tx,rx,h.dir)
     }
+    let opts=options("${root}/LovelyClipboard")
+    h.paused=opts.paused
+    if opts.first { opts.start=startup(true);opts.save() }
+    if opts.paused { let resume=wide("Resume");let _=OS.setText(pause,resume.view_of()) }
+    let taskName=wide("TaskbarCreated")
+    let taskEvent=OS.taskbarMessage(taskName.view_of())
+    let trayOK=winIcon(win,0,if opts.paused { 0xffffa437 } else { 0xff9699fc })
+    if login { let _=OS.show(win,if hot || trayOK { 0 } else { 6 }) }
     let _=tx.try_send(Request { op:0,win,value:"${root}/LovelyClipboard" })
     let m=Message { hwnd: 0,kind: 0,pad: 0,w: 0,l: 0,time: 0,x: 0,y: 0,extra: 0 }
     while OS.message(mut m,0,0,0)>0 {
         let op:u64=0
+        if m.kind==taskEvent && taskEvent!=0 { let _=winIcon(win,0,if h.paused { 0xffffa437 } else { 0xff9699fc });continue }
+        if m.kind==0x113 && m.w==23 {
+            let _=OS.cancel(win,23)
+            let _=winIcon(win,1,if h.paused { 0xffffa437 } else { 0xff9699fc })
+            continue
+        }
         if m.kind==0x8001 { op=m.w }
         else if m.kind==0x312 { op=10 }
         else if m.kind==0x100 || m.kind==0x104 {
@@ -189,15 +221,25 @@ fn run(smoke: bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Reply>) -> u8
             }
         }
         if op==0 { let _=OS.translate(mut m);let _=OS.dispatch(mut m);continue }
-        if op==9 { break }
+        if op==19 { op=winMenu(win,opts);if op==0 { continue } }
+        if op==20 {
+            if startup(!opts.start) { opts.start= !opts.start;opts.save() }
+            else { winInfo(win,"Windows could not update the startup entry.") }
+            continue
+        }
+        if op==21 { opts.flashes= !opts.flashes;opts.save();continue }
+        if op==22 { winInfo(win,details(h,opts));continue }
+        if op==9 { let _=winIcon(win,2,0);break }
         if op==15 {
             if rx.try_recv() is .Ok(reply) {
-                let Reply { items,text,stamp }=move reply
+                let Reply { op:activity,items,text,stamp }=move reply
+                if activity==8 && !h.paused { winPulse(win,opts.flashes,0xff36d886) }
                 h.absorb(move items)
                 render(list,h)
                 if text!="" && stamp==OS.seq().to_u64() && copyText(win,text,stamp) {
+                    winPulse(win,opts.flashes,0xff3999ff)
                     last=OS.seq()
-                    let _=OS.show(win,if hot { 0 } else { 6 })
+                    let _=OS.show(win,if hot || trayOK { 0 } else { 6 })
                     let blank=wide("")
                     let _=OS.setText(search,blank.view_of())
                 }
@@ -225,7 +267,7 @@ fn run(smoke: bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Reply>) -> u8
                 continue
             }
             if op==1 {
-                let _=OS.show(win,if hot { 0 } else { 6 })
+                let _=OS.show(win,if hot || trayOK { 0 } else { 6 })
                 let blank=wide("")
                 let _=OS.setText(search,blank.view_of())
             } else if op>=3 && op<=6 {
@@ -234,7 +276,7 @@ fn run(smoke: bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Reply>) -> u8
                     let title=wide("LovelyClipboard")
                     if OS.confirm(win,ask.view_of(),title.view_of(),0x124)!=6 { continue }
                 }
-                if op==5 { h.paused= !h.paused } else { let _=tx.try_send(Request { op,win,id:h.selectedID() }) }
+                if op==5 { h.paused= !h.paused;opts.paused=h.paused;opts.save();let _=winIcon(win,1,if h.paused { 0xffffa437 } else { 0xff9699fc }) } else { let _=tx.try_send(Request { op,win,id:h.selectedID() }) }
                 let caption=wide(if h.paused { "Resume" } else { "Pause" })
                 let _=OS.setText(pause,caption.view_of())
                 render(list,h)
@@ -251,4 +293,66 @@ fn fetch(win: u64,id: u64,stamp: u64,move value: str) -> str needs { Worker } {
     let data=readText(win,id.to_u32())
     if stamp!=Worker.seq().to_u64() { return "" }
     move data
+}
+
+@derive(Copy)
+@repr(C) struct TrayData { size:u32,pad:u32,win:u64,id:u32,flags:u32,msg:u32,pad2:u32,icon:u64,tip:[u16;64] }
+@derive(Copy)
+@repr(C) struct Cursor { x:i32,y:i32 }
+fn startup(on:bool) -> bool needs { OS } {
+    let root:u64=0xffffffff80000001
+    let key=wide("Software\\Microsoft\\Windows\\CurrentVersion\\Run")
+    let name=wide("LovelyClipboard")
+    if !on {
+        let r=OS.erase(root,key.view_of(),name.view_of())
+        return r==0 || r==2
+    }
+    let buf=Vec.filled<u16>(32768,0)
+    let n=OS.modulePath(0,mut buf[0..32768],32768)
+    if n==0 || n>=32768 { return false }
+    let command=wide("\"${utf(buf)}\" --login")
+    OS.store(root,key.view_of(),name.view_of(),1,command.view_of(),(command.len()*2).to_u32())==0
+}
+fn winIcon(win:u64,action:u32,color:u32) -> bool needs { OS } {
+    let pixels=Vec.filled<u32>(256,0)
+    let mask=Vec.filled<u16>(16,0)
+    for y in 0..16 {
+        for x in 0..16 {
+            if ((x==2 || x==13) && y>=3 && y<15) || ((y==2 || y==14) && x>=2 && x<=13) || (x>=5 && x<=10 && y<=3) || (x>=5 && x<=10 && (y==7 || y==10)) { pixels[y*16+x]=color }
+        }
+    }
+    let icon=OS.make(OS.module(0),16,16,1,32,mask.view_of(),pixels.view_of())
+    let data=TrayData { size:168,pad:0,win,id:1,flags:7,msg:0x8002,pad2:0,icon,tip:[0u16;64] }
+    let caption=wide(if color==0xffffa437 { "LovelyClipboard - paused" } else { "LovelyClipboard" })
+    for i in 0..caption.len() { data.tip[i]=caption[i] }
+    let ok=OS.tray(action,mut data)!=0
+    let _=OS.destroy(icon)
+    ok
+}
+fn winPulse(win:u64,enabled:bool,color:u32) needs { OS } {
+    if !enabled { return }
+    let _=winIcon(win,1,color)
+    let _=OS.after(win,23,440,0)
+}
+fn winMenu(win:u64,p:Prefs) -> u64 needs { OS } {
+    let menu=OS.menu()
+    let names=["Open history","Pause recording","Launch at login","Flash on clipboard activity","Index details","Clear unpinned…","Quit LovelyClipboard"]
+    let tags=[10u64,5,20,21,22,6,9]
+    for i in 0..tags.len() {
+        let tick=(i==1 && p.paused) || (i==2 && p.start) || (i==3 && p.flashes)
+        let text=wide(names[i])
+        let _=OS.entry(menu,if tick { 8 } else { 0 },tags[i],text.view_of())
+    }
+    let xy=Cursor { x:0,y:0 }
+    let _=OS.cursor(mut xy)
+    let _=OS.front(win)
+    let choice=OS.popup(menu,0x102,xy.x,xy.y,0,win,0)
+    let _=OS.drop(menu)
+    let _=OS.post(win,0,0,0)
+    choice.to_u64()
+}
+fn winInfo(win:u64,text:str) needs { OS } {
+    let msg=wide(text)
+    let title=wide("LovelyClipboard")
+    let _=OS.confirm(win,msg.view_of(),title.view_of(),64)
 }

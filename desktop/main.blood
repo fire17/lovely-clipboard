@@ -1,6 +1,25 @@
 namespace desktop
 // Desktop text store. The menu keeps a 256-byte UTF-8 prefix and a reference.
 // Full values stay in separate files and are read only to restore or deduplicate.
+struct Prefs { dir:str, start:bool=true, flashes:bool=true, paused:bool=false, first:bool=true }
+fn options(dir:str) -> Prefs needs { std.sys.Fs } {
+    try { std.sys.Fs.make_dir_all(dir)? } catch { _=>() }
+    let data=std.sys.Fs.read_text("${dir}/options") ?? ""
+    Prefs { dir:dir.clone(),start: !data.contains("manual"),flashes: !data.contains("quiet"),paused:data.contains("paused"),first:data=="" }
+}
+fn Prefs.save(p:Prefs) needs { std.sys.Fs } {
+    let start=if p.start { "login" } else { "manual" }
+    let flash=if p.flashes { "flash" } else { "quiet" }
+    let pause=if p.paused { "paused" } else { "active" }
+    try { std.sys.Fs.write_atomic("${p.dir}/options","${start} ${flash} ${pause}\n")? } catch { _=>() }
+}
+fn details(h:History,p:Prefs) -> str needs { std.sys.Fs } {
+    let bytes:u64=0
+    let pins:u64=0
+    for e in h.items { bytes+=e.bytes; if e.pinned { pins+=1 } }
+    let size=(std.sys.Fs.read_text("${p.dir}/history") ?? "").len()
+    "${h.items.len()} text entries   ·   ${pins} pinned\n${size} B in the search index\n${bytes} B in content files\n\nIndexes a 256-byte text preview. No history limit.\nGreen records a copy. Blue restores it. Orange pauses."
+}
 struct Item { id: u64, pinned: bool, preview: str, bytes: u64, uses: u64 = 1 }
 struct History {
     items: Vec<Item> = [], hits: Vec<u64> = [], cursor: u64 = 0, next: u64 = 1
@@ -135,7 +154,7 @@ fn basic() -> u8 {
     0
 }
 struct Request { op: u64,win: u64,id: u64 = 0, value: str = "",stamp: u64 = 0 }
-struct Reply { items: Vec<Item>, text: str, stamp: u64 }
+struct Reply { op:u64, items: Vec<Item>, text: str, stamp: u64 }
 fn History.lookup(h: History,id: u64) -> u64 {
     for i in 0..h.items.len() { if h.items[i].id==id { return i } }
     h.items.len()
@@ -191,7 +210,7 @@ fn background(incoming: std.sync.Channel<Request>,results: std.sync.Channel<Repl
             }
             let rows:Vec<Item>=[]
             for e in h.items { rows.push(Item { id:e.id,pinned:e.pinned,preview:e.preview.clone(),bytes:e.bytes,uses:e.uses }) }
-            let done=results.send(Reply { items:move rows,text:move text,stamp:stamp })
+            let done=results.send(Reply { op,items:move rows,text:move text,stamp:stamp })
             if done is .Err { break }
             if win!=0 { notify(win) }
             if op==2 || op==3 || op==4 { h.persist() }
@@ -224,7 +243,7 @@ pub fn main() -> u8 {
         let result:u8=0
         scope(max_concurrency = 2) {
             let worker=fork { background(ch,rx) }
-            result=run(args.len()>0 && args[0]=="--smoke",tx,rx)
+            result=run(args.len()>0 && args[0]=="--smoke",args.len()>0 && args[0]=="--login",tx,rx)
             std.sync.Channel.close(ch)
             std.sync.Channel.close(rx)
             let _=std.tasks.Task.join_ok(move worker)

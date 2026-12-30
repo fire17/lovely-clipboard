@@ -272,3 +272,79 @@ fn stress() -> u8 needs { Mac,std.sys.Stdio } {
     let _ = b(fm,"removeItemAtPath:error:",ns(dir),0)
     0
 }
+
+fn capacity() -> u8 needs { Mac,std.sys.Stdio } {
+    let dir="${st(Mac.tmp())}LovelyClipboard-${st(g(g(cls("NSUUID"),"UUID"),"UUIDString"))}"
+    let fm=g(cls("NSFileManager"),"defaultManager")
+    assert has(d(fm,"createDirectoryAtPath:withIntermediateDirectories:attributes:error:",ns(dir),1,0,0),1)
+    let path="${dir}/test.sqlite"
+    let db=database(path)
+    let pb=g(cls("NSPasteboard"),"pasteboardWithUniqueName")
+    let ctrl=Controller { db,pb,testing:true }
+    ctrl.jobs.start(path)
+    for i in 0..4097 {
+        let token=Mac.pool()
+        let txt="Bulk entry ${i} sample"
+        assert record(db,plain(txt),txt,"test",0,0,0)!=0
+        Mac.pop(token)
+    }
+    assert scalar(db,"SELECT count(*) FROM clips")==4097
+    ctrl.start()
+    ctrl.open(3)
+    assert ctrl.ui.entries.len()==PAGE && ctrl.ui.more
+    assert ctrl.movePage(true)
+    assert ctrl.ui.page==PAGE
+    ctrl.ui.query="bulk entry 0 "
+    ctrl.findPage(0)
+    Mac.join(ctrl.jobs.scans,0,Mac.worker().raw())
+    ctrl.finishJobs()
+    assert ctrl.ui.matches.len()==1 && ctrl.ui.entries[0].id==1
+    ctrl.ui.query="sample"
+    ctrl.findPage(0)
+    Mac.join(ctrl.jobs.scans,0,Mac.worker().raw())
+    ctrl.finishJobs()
+    assert ctrl.ui.more && ctrl.ui.entries.len()==PAGE
+    assert ctrl.movePage(true)
+    Mac.join(ctrl.jobs.scans,0,Mac.worker().raw())
+    ctrl.finishJobs()
+    assert ctrl.ui.page==PAGE && ctrl.ui.entries.len()==PAGE
+    ctrl.hide()
+    let n:u64=537919488
+    let input=ns("${dir}/sparse")
+    assert has(c(fm,"createFileAtPath:contents:attributes:",input,0,0),1)
+    let handle=a(cls("NSFileHandle"),"fileHandleForWritingAtPath:",input)
+    set(handle,"truncateFileAtOffset:",n)
+    call(handle,"closeFile")
+    let token=Mac.pool()
+    let data=c(cls("NSData"),"dataWithContentsOfFile:options:error:",input,8,0)
+    assert g(data,"length")==n
+    let item=obj("NSMutableDictionary")
+    add(item,PNG,data)
+    let items=a(cls("NSArray"),"arrayWithObject:",item)
+    let id=record(db,items,"513 MiB","test",1,0,0)
+    assert id!=0
+    Mac.pop(token)
+    let mapped=readClip(db,id)
+    assert weight(mapped)==n && scalar(db,"SELECT count(*) FROM clips")==4098
+    assert writeItems(pb,mapped,false,true)
+    let received=g(a(pb,"dataForType:",ns(PNG)),"length")
+    outLine("Private pasteboard returned ${received} B of ${n} B")
+    if received!=n {
+        let alternate=g(cls("NSPasteboard"),"pasteboardWithUniqueName")
+        let value=val(at(mapped,0),PNG)
+        let direct=b(alternate,"setData:forType:",value,ns(PNG))
+        outLine("NSPasteboard direct setData result ${direct&1} length ${g(a(alternate,"dataForType:",ns(PNG)),"length")}")
+        call(alternate,"releaseGlobally")
+    }
+    let file=ns("${dir}/recovered.bin")
+    assert exportData(mapped,primaryKey(mapped),a(cls("NSURL"),"fileURLWithPath:",file))
+    let saved=c(cls("NSData"),"dataWithContentsOfFile:options:error:",file,8,0)
+    assert g(saved,"length")==n && Mac.equal(g(saved,"bytes"),g(val(at(mapped,0),PNG),"bytes"),n)==0
+    outLine(report(db))
+    outLine("PASS 4097 text items, background search across pages, 513 MiB store, map and byte-for-byte file export.")
+    ctrl.jobs.stop()
+    call(pb,"releaseGlobally")
+    let _=Mac.close(db)
+    let _=b(fm,"removeItemAtPath:error:",ns(dir),0)
+    0
+}

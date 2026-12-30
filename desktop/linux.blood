@@ -3,6 +3,10 @@ namespace desktop
 // Load the system copy of GTK 3. All notifications, search input and clipboard
 // replies run on the GTK event loop. No interval polling or subprocesses.
 extern service OS {
+    @indirect fn link(fp:u64,s:std.ffi.CStr,err:u64) -> std.ffi.CStr
+    @indirect fn popupMenu(fp:u64,menu:u64,shell:u64,item:u64,fnptr:u64,icon:u64,button:u32,time:u32)
+    @c_symbol("lovely_popup") fn popup() -> std.ffi.CFn<fn(u64,u32,u32,u64) -> ()>
+    @c_symbol("lovely_unflash") fn fade() -> std.ffi.CFn<fn(u64) -> i32>
     fn open(name: std.ffi.CStr,mode: i32) -> u64 = "dlopen"
     fn find(lib: u64,@ptr name: [u8]) -> u64 = "dlsym"
     fn word(mut dst: u64,src: u64,len: u64) -> u64 = "memcpy"
@@ -127,7 +131,7 @@ fn render(list: u64,h: History) needs { OS } {
     perform("gtk_widget_show_all",list,0)
     if h.hits.len()>0 { perform("gtk_list_box_select_row",list,call("gtk_list_box_get_row_at_index",list,h.cursor,0)) }
 }
-fn run(smoke: bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Reply>) -> u8 needs { OS, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } {
+fn run(smoke: bool,login:bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Reply>) -> u8 needs { OS, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } {
     let _=OS.mask(63)
     let home=std.sys.Env.var_non_empty("HOME") ?? ""
     if home=="" { return 5 }
@@ -176,6 +180,11 @@ fn run(smoke: bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Reply>) -> u8
     let _=button(actions,"Delete",4)
     let pause=button(actions,"Pause",5)
     let clear=button(actions,"Clear",6)
+    let prefs=options("${base}/LovelyClipboard")
+    if prefs.first { prefs.start=linuxStart(home,true);prefs.save() }
+    h.paused=prefs.paused
+    if h.paused { put("gtk_button_set_label",pause,"Resume") }
+    createTray(actions,prefs)
     let help=create("gtk_label_new","Enter to copy    ·    Alt+P to pin    ·    Esc to minimize")
     append(main,help,0)
     on(win,"destroy",OS.click().raw(),9)
@@ -184,6 +193,7 @@ fn run(smoke: bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Reply>) -> u8
     on(list,"row-activated",OS.event().raw(),2)
     on(board(),"owner-change",OS.event().raw(),8)
     render(list,h)
+    if login { perform("gtk_window_iconify",win,0) }
     perform("gtk_widget_show_all",win,0)
     perform("gtk_widget_grab_focus",search,0)
     let confirm=false
@@ -196,6 +206,12 @@ fn run(smoke: bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Reply>) -> u8
         let op=read("lovely-action")
         if op!=0 { send(0) }
         if op==9 { break }
+        if op==20 {
+            if linuxStart(home,!prefs.start) { prefs.start= !prefs.start;prefs.save();adjustMenu(prefs) }
+            else { showDetails("Unable to update the autostart entry.") }
+        }
+        if op==21 { prefs.flashes= !prefs.flashes;prefs.save();adjustMenu(prefs) }
+        if op==22 { showDetails(details(h,prefs)) }
         let data=read("copy")
         if data!=0 {
             let copy=OS.objectString(addr("g_object_get_data"),board(),"copy\0")
@@ -206,10 +222,12 @@ fn run(smoke: bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Reply>) -> u8
             if !h.paused { let _=tx.try_send(Request { op:8,win:fd.to_u64(),value:move s }) }
         }
         if rx.try_recv() is .Ok(reply) {
-            let Reply { items,text,stamp }=move reply
+            let Reply { op:activity,items,text,stamp }=move reply
+            if activity==8 { pulse(0x36d886ff) }
             h.absorb(move items)
             render(list,h)
             if text!="" && stamp==read("epoch") {
+                pulse(0x3999ffff)
                 save("restoring",1)
                 let _=OS.str2(addr("gtk_clipboard_set_text"),board(),text,text.len())
                 save("localOwner",call("gdk_selection_owner_get",69,0,0))
@@ -245,7 +263,7 @@ fn run(smoke: bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Reply>) -> u8
             let _=tx.try_send(Request { op:2,win:fd.to_u64(),id:h.selectedID(),stamp:read("epoch") })
         } else if op>=3 && op<=6 {
             if op==6 && !confirm { confirm=true;put("gtk_button_set_label",clear,"Confirm clear"); continue }
-            if op==5 { h.paused= !h.paused } else { let _=tx.try_send(Request { op,win:fd.to_u64(),id:h.selectedID() }) }
+            if op==5 { h.paused= !h.paused;prefs.paused=h.paused;prefs.save();adjustMenu(prefs) } else { let _=tx.try_send(Request { op,win:fd.to_u64(),id:h.selectedID() }) }
             save("paused",if h.paused { 1 } else { 0 })
             put("gtk_button_set_label",pause,if h.paused { "Resume" } else { "Pause" })
             confirm=false
@@ -269,3 +287,97 @@ pub fn idle(fd: i32,flags: u32,data: u64) -> i32 {
 }
 fn notify(win: u64) needs { Worker } { let _=Worker.signal(win.to_i32(),1) }
 fn fetch(win: u64,id: u64,stamp: u64,move value: str) -> str { move value }
+
+fn linuxStart(home:str,on:bool) -> bool needs { OS,std.sys.Fs,std.sys.Env } {
+    let root=std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${home}/.config"
+    let file="${root}/autostart/LovelyClipboard.desktop"
+    if !on {
+        try { std.sys.Fs.remove(file)? } catch { _=>return (std.sys.Fs.read_text(file) ?? "")=="" }
+        return true
+    }
+    let exe=OS.link(addr("g_file_read_link"),c"/proc/self/exe",0)
+    let path=exe.to_str() ?? ""
+    perform("g_free",exe.as_ptr(),0)
+    if path=="" || path.contains("\n") || path.contains("\r") { return false }
+    let safe=std.text.replace(std.text.replace(std.text.replace(std.text.replace(std.text.replace(path,"\\","\\\\\\\\"),"\"","\\\\\""),"$","\\\\$"),"`","\\\\`"),"%","%%")
+    let line="[Desktop Entry]\nType=Application\nName=LovelyClipboard\nIcon=edit-paste\nExec=\"${safe}\" --login\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+    try { std.sys.Fs.make_dir_all("${root}/autostart")?;std.sys.Fs.write_atomic(file,line)? } catch { _=>return false }
+    true
+}
+fn section(map:u64,x:u64,y:u64,w:u64,h:u64,color:u64) needs { OS } {
+    let tile=OS.send(addr("gdk_pixbuf_new_subpixbuf"),map,x,y,w,h,0)
+    perform("gdk_pixbuf_fill",tile,color)
+    perform("g_object_unref",tile,0)
+}
+fn statusColor(color:u64) needs { OS } {
+    let map=OS.send(addr("gdk_pixbuf_new"),0,1,8,20,20,0)
+    perform("gdk_pixbuf_fill",map,0)
+    section(map,2,3,16,16,color)
+    section(map,4,5,12,12,0)
+    section(map,6,1,8,5,color)
+    section(map,6,8,8,2,color)
+    section(map,6,12,8,2,color)
+    perform("gtk_status_icon_set_from_pixbuf",read("tray"),map)
+    perform("g_object_unref",map,0)
+}
+@c_fn("lovely_unflash")
+pub fn unflash(tag:u64) -> i32 {
+    provide { std.Unsafe } { provide { OS } {
+        save("timer",0)
+        statusColor(if read("paused")==1 { 0xffa437ff } else { 0x9699fcff })
+        0
+    } }
+}
+fn pulse(color:u64) needs { OS } {
+    if read("quiet")!=0 || read("paused")!=0 { return }
+    if read("timer")!=0 { perform("g_source_remove",read("timer"),0) }
+    statusColor(color)
+    save("timer",call("g_timeout_add",440,OS.fade().raw(),0))
+}
+@c_fn("lovely_popup")
+pub fn popup(icon:u64,button:u32,time:u32,data:u64) {
+    provide { std.Unsafe } { provide { OS } {
+        OS.popupMenu(addr("gtk_menu_popup"),read("menu"),0,0,addr("gtk_status_icon_position_menu"),icon,button,time)
+    } }
+}
+fn adjustMenu(p:Prefs) needs { OS } {
+    put("gtk_menu_item_set_label",read("pauseButton"),if p.paused { "Resume recording" } else { "Pause recording" })
+    put("gtk_menu_item_set_label",read("startButton"),if p.start { "Disable launch at login" } else { "Enable launch at login" })
+    put("gtk_menu_item_set_label",read("flashButton"),if p.flashes { "Disable activity flashes" } else { "Enable activity flashes" })
+    save("paused",if p.paused { 1 } else { 0 })
+    save("quiet",if p.flashes { 0 } else { 1 })
+    statusColor(if p.paused { 0xffa437ff } else { 0x9699fcff })
+}
+fn createTray(actions:u64,p:Prefs) needs { OS } {
+    let tray=call("gtk_status_icon_new",0,0,0)
+    let menu=call("gtk_menu_new",0,0,0)
+    save("tray",tray)
+    save("menu",menu)
+    let names=["Open history","Pause recording","Launch at login","Activity flashes","Index details","Quit LovelyClipboard"]
+    let tags=[10u64,5,20,21,22,9]
+    for i in 0..tags.len() {
+        let item=create("gtk_menu_item_new_with_label",names[i])
+        perform("gtk_menu_shell_append",menu,item)
+        on(item,"activate",OS.click().raw(),tags[i])
+        if i==1 { save("pauseButton",item) }
+        if i==2 { save("startButton",item) }
+        if i==3 { save("flashButton",item) }
+    }
+    adjustMenu(p)
+    perform("gtk_widget_show_all",menu,0)
+    let prefs=call("gtk_menu_button_new",0,0,0)
+    put("gtk_button_set_label",prefs,"Settings")
+    perform("gtk_menu_button_set_popup",prefs,menu)
+    append(actions,prefs,0)
+    put("gtk_status_icon_set_tooltip_text",tray,"LovelyClipboard")
+    on(tray,"activate",OS.click().raw(),10)
+    on(tray,"popup-menu",OS.popup().raw(),0)
+    perform("gtk_status_icon_set_visible",tray,1)
+}
+fn showDetails(s:str) needs { OS } {
+    let w=call("gtk_window_new",0,0,0)
+    put("gtk_window_set_title",w,"LovelyClipboard · Index details")
+    perform("gtk_container_set_border_width",w,24)
+    perform("gtk_container_add",w,create("gtk_label_new",s))
+    perform("gtk_widget_show_all",w,0)
+}

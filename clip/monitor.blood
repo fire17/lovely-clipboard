@@ -112,3 +112,29 @@ fn info(rows:bool) -> u8 needs { Mac,std.sys.Stdio } {
     0
 }
 fn outLine(s:str) needs { std.sys.Stdio } { try { std.sys.Stdio.write_out("${s}\n")? } catch { _ => () } }
+
+fn primaryKey(items:u64) -> str needs { Mac } {
+    if g(items,"count")==0 { return "" }
+    let item=at(items,0)
+    for key in [PNG,TIFF,TEXT,HTML,RTF,FILE] { if val(item,key)!=0 { return key.clone() } }
+    st(g(g(item,"allKeys"),"firstObject"))
+}
+fn exportData(items:u64,key:str,url:u64) -> bool needs { Mac } {
+    if url==0 || key=="" || g(items,"count")==0 { return false }
+    has(c(val(at(items,0),key),"writeToURL:options:error:",url,1,0),1)
+}
+fn Controller.exportFile(mut state:Controller,items:u64) needs { Mac } {
+    let key=primaryKey(items)
+    if key=="" || state.jobs.writers==0 { state.flash(4);return }
+    let ext=if key==PNG { "png" } else if key==TIFF { "tiff" } else if key==TEXT || key==FILE { "txt" } else if key==HTML { "html" } else if key==RTF { "rtf" } else { "bin" }
+    let panel=g(cls("NSSavePanel"),"savePanel")
+    put(panel,"setNameFieldStringValue:","Clipboard.${ext}")
+    put(panel,"setMessage:",if g(items,"count")>1 { "Save the first item’s primary representation." } else { "Save the primary representation directly to disk." })
+    set(app(),"activateIgnoringOtherApps:",1)
+    if g(panel,"runModal")!=1 { return }
+    let j=obj("NSMutableDictionary")
+    add(j,"key",ns(key))
+    add(j,"url",g(panel,"URL"))
+    add(j,"items",items)
+    enqueue(state.jobs.writers,state.jobs.wdb,14,j)
+}

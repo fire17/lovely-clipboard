@@ -2,6 +2,7 @@ namespace clip
 // Queue ownership is explicit. Each worker owns a SQLite connection and a
 // drained autorelease pool per job. Only immutable records cross the boundary.
 struct Jobs {
+    sdb:u64=0, scans:u64=0
     writers: u64 = 0, readers: u64 = 0, images: u64 = 0
     wdb: u64 = 0, rdb: u64 = 0, idb: u64 = 0
     results: u64 = 0, serial: u64 = 0, inflight: u64 = 0
@@ -11,21 +12,23 @@ fn Jobs.start(mut jobs: Jobs,file: str) needs { Mac } {
     jobs.wdb=database(file)
     jobs.rdb=database(file)
     jobs.idb=database(file)
-    if jobs.wdb==0 || jobs.rdb==0 || jobs.idb==0 { return }
+    jobs.sdb=database(file)
+    if jobs.wdb==0 || jobs.rdb==0 || jobs.idb==0 || jobs.sdb==0 { return }
     jobs.results=g(cls("NSMutableArray"),"new")
     jobs.writers=Mac.queue(c"com.fire17.LovelyClipboard.capture",0)
     jobs.readers=Mac.queue(c"com.fire17.LovelyClipboard.restore",Mac.quality(0,0x19,0))
     jobs.images=Mac.queue(c"com.fire17.LovelyClipboard.thumbnails",Mac.quality(0,0x11,0))
+    jobs.scans=Mac.queue(c"com.fire17.LovelyClipboard.search",Mac.quality(0,0x19,0))
     let registry = cls("NSCache")
     Mac.associate(registry,sel("lovelyImages"),num(jobs.images),1)
     Mac.associate(registry,sel("lovelyImageDB"),num(jobs.idb),1)
     Mac.associate(registry,sel("lovelyMailbox"),jobs.results,1)
 }
 fn Jobs.stop(mut jobs: Jobs) needs { Mac } {
-    for q in [jobs.writers,jobs.readers,jobs.images] {
+    for q in [jobs.writers,jobs.readers,jobs.images,jobs.scans] {
         if q!=0 { Mac.join(q,0,Mac.worker().raw());Mac.dispose(q) }
     }
-    for db in [jobs.wdb,jobs.rdb,jobs.idb] { if db!=0 { let _ = Mac.close(db) } }
+    for db in [jobs.wdb,jobs.rdb,jobs.idb,jobs.sdb] { if db!=0 { let _ = Mac.close(db) } }
     if jobs.results!=0 {
         for k in ["lovelyImages","lovelyImageDB","lovelyMailbox"] { Mac.associate(cls("NSCache"),sel(k),0,1) }
         Mac.drop(jobs.results)
@@ -137,10 +140,19 @@ pub fn work(j: u64) {
             }
         } else if op==10 {
             add(j,"ok",num(tr(migrate(db,st(val(j,"file"))))))
+            let _=sql(db,"PRAGMA wal_checkpoint(TRUNCATE)")
             publish(j)
         } else if op==11 {
             add(j,"text",ns(report(db)))
             publish(j)
+        } else if op==13 {
+            add(j,"items",readClip(db,id))
+            publish(j)
+        } else if op==14 {
+            add(j,"saved",num(tr(exportData(val(j,"items"),st(val(j,"key")),val(j,"url")))))
+            publish(j)
+        } else if op==12 {
+            if !has(g(val(j,"token"),"isCancelled"),1) { scanRows(db,j);publish(j) }
         } else if op==7 {
             let p = policy()
             let _ = prune(db,p.count,p.budget)
@@ -177,11 +189,24 @@ fn Controller.finishJobs(mut state: Controller) needs { Mac } {
                 let _=alert("Couldn’t pin this item","Try again or unpin an item to make room.","OK","")
             } else if state.shown {
                 state.ui.load(state.db,number(j,"id"))
+                if state.ui.large && state.ui.query!="" { state.findPage(0) }
                 state.ui.layout(state.db,state.bar,true)
             }
         } else if op==10 {
             state.refresh()
             state.flash(if number(j,"ok")==1 { 1 } else { 4 })
+        } else if op==12 && state.shown && state.ui.scan==val(j,"token") {
+            state.ui.cancelScan()
+            let ids=st(val(j,"ids"))
+            if ids=="" { state.ui.entries=[] }
+            else { state.ui.entries=subset(state.db,pref("sort",0),pref("bottom",0)==1,"WHERE id IN (${ids})","") }
+            state.ui.more=number(j,"more")==1
+            state.ui.filterRows(0)
+            state.ui.layout(state.db,state.bar,true)
+        } else if op==13 { state.exportFile(val(j,"items")) }
+        else if op==14 {
+            if number(j,"saved")==1 { state.flash(2) }
+            else { let _=alert("Couldn’t save the file","Check the folder permissions and free disk space.","OK","") }
         } else if op==11 { showReport(st(val(j,"text"))) }
         else if op==5 || op==6 { state.refresh();state.flash(3) }
     }

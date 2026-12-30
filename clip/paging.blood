@@ -1,0 +1,78 @@
+namespace clip
+// The quota applies to one visible page, never to the stored history.
+// Large-history searches stream title columns on their own connection. Only
+// the IDs in one result page are marshalled back to the main thread.
+const PAGE:u64=1024
+fn Popup.cancelScan(mut ui:Popup) needs { Mac } {
+    if ui.scan!=0 { call(ui.scan,"cancel");Mac.drop(ui.scan);ui.scan=0 }
+}
+fn Popup.unfiltered(mut ui:Popup,db:u64,offset:u64,keep:u64) needs { Mac } {
+    ui.cancelScan()
+    ui.entries=subset(db,pref("sort",0),pref("bottom",0)==1,"","LIMIT 1025 OFFSET ${offset}")
+    ui.more=ui.entries.len()>PAGE
+    if ui.more { try { let _=ui.entries.remove(PAGE)? } catch { _=>() } }
+    ui.page=offset
+    ui.large=ui.more || offset>0
+    ui.filterRows(keep)
+}
+fn scanRows(db:u64,j:u64) needs { Mac } {
+    let mode=number(j,"mode")
+    let sort=number(j,"sort")
+    let order=if sort==1 { "created" } else if sort==2 { "hits" } else { "seen" }
+    let pins=if number(j,"bottom")==1 { "ASC" } else { "DESC" }
+    let ticket=val(j,"token")
+    let offset=number(j,"offset")
+    let text=val(j,"text")
+    let lower=std.text.lower(st(text))
+    let result=obj("NSMutableArray")
+    for pass in 0..(if mode==3 { 3u64 } else { 1u64 }) {
+        let kind=if mode!=3 { mode } else if pass==0 { 0u64 } else if pass==1 { 2u64 } else { 1u64 }
+        let q=query(db,"SELECT id,CASE WHEN alias='' THEN title ELSE alias END FROM clips ORDER BY (pin!='') ${pins},pin ASC,${order} DESC,id DESC")
+        let n:u64=0
+        let checked:u64=0
+        while Mac.step(q)==100 {
+            if checked%64==0 && has(g(ticket,"isCancelled"),1) { break }
+            checked+=1
+            let title=column(q,1)
+            let hit=false
+            if kind==2 {
+                let pool=Mac.pool()
+                hit=rng(ns(title),text,1024).pos!=0x7fffffffffffffff
+                Mac.pop(pool)
+            } else if kind==1 { hit=fuzzy(std.text.lower(title),lower)>0 }
+            else { hit=std.text.lower(title).contains(lower) }
+            if !hit { continue }
+            if n>=offset+PAGE { add(j,"more",num(1));break }
+            if n>=offset { set(result,"addObject:",ns("${Mac.intCol(q,0)}")) }
+            n+=1
+        }
+        let _=Mac.finish(q)
+        if n>0 || has(g(ticket,"isCancelled"),1) { break }
+    }
+    add(j,"ids",a(result,"componentsJoinedByString:",ns(",")))
+}
+fn Controller.findPage(mut state:Controller,offset:u64) needs { Mac } {
+    state.ui.cancelScan()
+    if state.ui.query=="" { state.ui.unfiltered(state.db,offset,0);return }
+    if !state.ui.large || state.jobs.scans==0 { state.ui.filterRows(0);return }
+    let j=obj("NSMutableDictionary")
+    state.ui.scan=Mac.keep(a(cls("NSProgress"),"progressWithTotalUnitCount:",1))
+    add(j,"token",state.ui.scan)
+    add(j,"offset",num(offset))
+    add(j,"text",ns(state.ui.query))
+    add(j,"mode",num(state.ui.mode))
+    add(j,"sort",num(pref("sort",0)))
+    add(j,"bottom",num(pref("bottom",0)))
+    state.ui.matches=[]
+    state.ui.selected=NONE
+    state.ui.more=false
+    state.ui.offset=0
+    state.ui.page=offset
+    enqueue(state.jobs.scans,state.jobs.sdb,12,j)
+}
+fn Controller.movePage(mut state:Controller,down:bool) -> bool needs { Mac } {
+    if state.ui.scan!=0 || (down && !state.ui.more) || (!down && state.ui.page==0) { return false }
+    state.findPage(if down { state.ui.page+PAGE } else { state.ui.page-PAGE })
+    state.ui.layout(state.db,state.bar,true)
+    true
+}
