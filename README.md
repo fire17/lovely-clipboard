@@ -2,12 +2,16 @@
 
 Search, pin and reuse clipboard history from the menu bar or tray. LovelyClipboard is written in [Love](https://github.com/fire17/Love/tree/love/love) and uses native desktop APIs. Built apps run without the compiler.
 
+**[Download the Windows installer](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.1/LovelyClipboard-Setup.exe)** · [Portable EXE](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.1/LovelyClipboard.exe) · [SHA-256](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.1/Windows-SHA256SUMS.txt)
+
+Windows 10/11 x64 preview. Open the installer once. It includes everything needed to run the app, creates a Start Menu shortcut and enables launch at login. No compiler, SDK or administrator account is required. The Windows files have no Authenticode signature. [Installation details](desktop/installer/README.md).
+
 [Guide](Guide.md) · [Build](Guide.md#build-from-source) · [Benchmarks and test scope](Verification.md) · [Encrypted archives](Archive/README.md) · [Love Apps](https://github.com/fire17/love-apps)
 
 | Platform | Open history | Capture and restore |
 | --- | --- | --- |
 | macOS 14+ on Apple silicon | Control Shift Command C | Text, rich text, images and file references. Optional automatic paste. |
-| Windows x64, experimental | Ctrl Alt Shift C | Plain text. Tested under Wine. |
+| Windows x64, experimental | Ctrl Alt Shift C | Plain text. Press Esc to keep recording in the tray. |
 | Linux x64, experimental | Tray or task switcher | Plain text. Tested with GTK 3 on X11. |
 
 **Before first launch** · Recording and launch at login start enabled. The Mac app automatically imports active Maccy history once, using a read-only connection. Both apps can run together. Use the tray to pause recording, change startup settings or inspect the index.

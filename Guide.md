@@ -6,6 +6,10 @@ The behavior reference was [Maccy 2.6.1](https://github.com/p0deje/Maccy/release
 
 ## Start here
 
+**[Download the Windows installer](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.1/LovelyClipboard-Setup.exe)** · [Portable EXE](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.1/LovelyClipboard.exe) · [SHA-256](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.1/Windows-SHA256SUMS.txt)
+
+Windows 10/11 x64 preview. Open the installer once. It includes everything needed to run the app, creates a Start Menu shortcut and enables launch at login. No compiler, SDK or administrator account is required. The Windows files have no Authenticode signature. [Installation details](desktop/installer/README.md).
+
 | System | Open | Recall an item |
 | --- | --- | --- |
 | Apple silicon, macOS 14+ | `LovelyClipboard.app` | Click the clipboard in the menu bar or press **Control Shift Command C**. Start typing, use the arrow keys, then press Return. |
@@ -16,7 +20,7 @@ On Linux, preserve the executable bit when transferring the file. If needed, run
 
 ### Startup and activity
 
-Put the app in a permanent location before the first launch. On macOS, use `/Applications`. On Windows and Linux, the first normal launch registers the executable at its current path. Startup happens when the desktop user signs in. It does not run a service while the computer is at the login screen.
+Put the app in a permanent location before the first launch. On macOS, use `/Applications`. The Windows installer places the app in a fixed per-user directory. Portable Windows and Linux builds register the executable at its current path on first launch. Startup happens when the desktop user signs in. It does not run a service while the computer is at the login screen.
 
 Left-click the tray item for history. Right-click it for **Launch at login**, **Pause recording**, **Flash on clipboard activity**, **Index details** and Quit. A green flash marks a recorded copy and blue means a restore. Orange marks a pause or a management action. The Mac also uses red for import or export failure. On macOS, further controls are in Preferences. Windows uses a current-user Run entry. Linux writes an XDG autostart desktop entry and uses a GTK status icon. The Linux Settings button remains available when the desktop does not provide a compatible tray. To relocate a Windows or Linux binary, turn launch at login off, move it and enable it again.
 
@@ -44,6 +48,12 @@ The app carries over compatible capture and search preferences where macOS makes
 Automatic paste needs **System Settings → Privacy & Security → Accessibility**. Without access, LovelyClipboard copies the item and you can press Command V. The first automatic paste attempt offers to open settings. The General pane can switch the default to copy only. The application does not grant itself permissions. Launch at login starts enabled and can be turned off.
 
 The Mac build supports Unicode text, RTF, HTML, file URLs, PNG and TIFF. File entries refer to the original files. Moving or deleting the originals can break those entries. It supports exact substring, fuzzy, regular expression and mixed search. Search uses the title or alias. New automatic titles use up to 256 UTF-16 units. Imported titles are preserved. Page Up and Page Down navigate result pages when the history exceeds 1,024 records. Searches scan beyond the current page on a background queue. Fuzzy sorting applies within each result page. Large formatted items need a plain-text representation for an immediate plain-text restore.
+
+### Finding the Windows tray icon
+
+After setup press **Esc** to hide the window and keep recording. Closing the window with **X** exits the monitor. Look for the clipboard next to the clock or in the hidden icons menu. Left-click for history. Right-click to toggle **Launch at login**, **Flash on clipboard activity** or **Pause recording**. Green means captured text, blue means a restored item and orange indicates pause. Use **Ctrl Alt Shift C** to reopen history.
+
+If setup fails, note the exact message, Windows version and whether the installer or portable app was opened. Check the SHA-256 hash against the [manifest](Signatures/Windows-SHA256SUMS.txt). Please leave clipboard entries, local paths and personal information out of reports. The GitHub source archives are for developers.
 
 ### Windows and Linux controls
 
