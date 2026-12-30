@@ -55,6 +55,7 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class ClipTest {
+    [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, UIntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr parent, int id);
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
@@ -83,8 +84,14 @@ try {
     Send-MenuChoice 21
     Confirm-Eventually { (Get-Content "$history\options" -Raw) -match 'flash' } 're-enable flashes'
     [void][ClipTest]::SendMessage($list,0x186,[IntPtr]1,[IntPtr]::Zero)
+    # Don't take a competing clipboard lock while the application is writing.
+    $before = [ClipTest]::GetClipboardSequenceNumber()
     Send-MenuChoice 2
-    Confirm-Eventually { (Get-Clipboard -Raw).TrimEnd() -eq $first } 'restore A through the Windows clipboard'
+    Confirm-Eventually { [ClipTest]::GetClipboardSequenceNumber() -ne $before } 'restore changed the clipboard'
+    Confirm-Eventually {
+        try { ([string](Get-Clipboard -Raw)).TrimEnd() -ceq $first }
+        catch [System.Runtime.InteropServices.ExternalException] { $false }
+    } 'restore A through the Windows clipboard'
 } finally {
     if (!$app.HasExited) {
         [void]$app.CloseMainWindow()
