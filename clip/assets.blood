@@ -1,0 +1,213 @@
+namespace clip
+// External representations live beside the database. Only short, opaque
+// identifiers generated here may leave the database as path components.
+fn root(db: u64) -> str needs { Mac } {
+    let file = Mac.dbPath(db,c"main").to_str() ?? ""
+    if file=="" { return "" }
+    st(g(ns(file),"stringByDeletingLastPathComponent"))
+}
+fn safeID(name: str) -> bool needs { Mac } {
+    name.len()==36 && rng(ns(name),ns("^[A-Fa-f0-9-]{36}$"),1024).pos==0
+}
+fn discardFolder(db: u64,name: str) -> bool needs { Mac } {
+    if !safeID(name) { return false }
+    let file = ns("${root(db)}/${name}")
+    let fm = g(cls("NSFileManager"),"defaultManager")
+    !has(a(fm,"fileExistsAtPath:",file),1) || has(b(fm,"removeItemAtPath:error:",file,0),1)
+}
+fn reclaim(db: u64) needs { Mac } {
+    let pending = query(db,"SELECT name FROM garbage LIMIT 1024")
+    let names: Vec<str> = []
+    while Mac.step(pending)==100 { names.push(column(pending,0)) }
+    let _ = Mac.finish(pending)
+    for name in names {
+        if discardFolder(db,name) { let _ = sql(db,"DELETE FROM garbage WHERE name='${name}'") }
+    }
+    let _ = sql(db,"PRAGMA incremental_vacuum(128)")
+}
+fn external(db: u64,records: u64,folder: str) -> u64 needs { Mac } {
+    let path = "${root(db)}/${folder}"
+    let fm = g(cls("NSFileManager"),"defaultManager")
+    if !has(d(fm,"createDirectoryAtPath:withIntermediateDirectories:attributes:error:",ns(path),0,0,0),1) { return 0 }
+    let meta = obj("NSMutableArray")
+    let index: u64 = 0
+    for i in 0..g(records,"count") {
+        let entry = at(records,i)
+        let keys = g(entry,"allKeys")
+        let desc = obj("NSMutableDictionary")
+        for j in 0..g(keys,"count") {
+            let key = at(keys,j)
+            let data = a(entry,"objectForKey:",key)
+            let file = ns("${path}/${index}")
+            if !has(c(data,"writeToFile:options:error:",file,2,0),1) { return 0 }
+            let _ = b(desc,"setObject:forKey:",num(index),key)
+            index+=1
+        }
+        set(meta,"addObject:",desc)
+    }
+    pack(meta)
+}
+fn mapped(db: u64,meta: u64,folder: str) -> u64 needs { Mac } {
+    if !safeID(folder) { return 0 }
+    let path = "${root(db)}/${folder}"
+    let rows = obj("NSMutableArray")
+    for i in 0..g(meta,"count") {
+        let m = at(meta,i)
+        let keys = g(m,"allKeys")
+        let item = obj("NSMutableDictionary")
+        for j in 0..g(keys,"count") {
+            let key = at(keys,j)
+            let index = g(a(m,"objectForKey:",key),"unsignedLongLongValue")
+            let data = c(cls("NSData"),"dataWithContentsOfFile:options:error:",ns("${path}/${index}"),8,0)
+            if data==0 { return 0 }
+            let _ = b(item,"setObject:forKey:",data,key)
+        }
+        set(rows,"addObject:",item)
+    }
+    rows
+}
+fn weight(records: u64) -> u64 needs { Mac } {
+    let total: u64 = 0
+    for i in 0..g(records,"count") {
+        let values = g(at(records,i),"allValues")
+        for j in 0..g(values,"count") { total+=g(at(values,j),"length") }
+    }
+    total
+}
+fn cache(key: str,maxCost: u64,entries: u64) -> u64 needs { Mac } {
+    let owner = cls("NSCache")
+    let slot = sel(key)
+    let value = Mac.associated(owner,slot)
+    if value==0 {
+        let _ = Mac.lock(owner)
+        value = Mac.associated(owner,slot)
+        if value==0 {
+            value=obj("NSCache")
+            set(value,"setTotalCostLimit:",maxCost)
+            set(value,"setCountLimit:",entries)
+            Mac.associate(owner,slot,value,1)
+        }
+        let _ = Mac.unlock(owner)
+    }
+    value
+}
+fn warm() -> u64 needs { Mac } { cache("lovelyRecent",524288,24) }
+fn hot() -> u64 needs { Mac } { cache("lovelyFrequent",2097152,96) }
+fn thumbs() -> u64 needs { Mac } { cache("lovelyThumbs",3145728,48) }
+fn invalidate() needs { Mac } {
+    call(warm(),"removeAllObjects")
+    call(hot(),"removeAllObjects")
+    call(thumbs(),"removeAllObjects")
+}
+fn readClip(db: u64,id: u64) -> u64 needs { Mac } {
+    let q = query(db,"SELECT hits,seen,folder FROM clips WHERE id=${id}")
+    if Mac.step(q)!=100 { let _ = Mac.finish(q);return 0 }
+    let hits = Mac.intCol(q,0)
+    let folder = column(q,2)
+    let _ = Mac.finish(q)
+    let key = num(id)
+    if folder=="" {
+        let known = a(hot(),"objectForKey:",key)
+        if known!=0 { return known }
+        let recent = a(warm(),"objectForKey:",key)
+        if recent!=0 {
+            if hits>1 { let _ = c(hot(),"setObject:forKey:cost:",recent,key,weight(recent)+256) }
+            return recent
+        }
+    }
+    let items = rawClip(db,id)
+    if folder!="" { return mapped(db,items,folder) }
+    let cost = weight(items)+256
+    if items!=0 && cost<=131072 { let _ = c(if hits>1 { hot() } else { warm() },"setObject:forKey:cost:",items,key,cost) }
+    items
+}
+// Sample a constant number of bytes per representation, so same-sized photos
+// and logs rarely have to page in an earlier clip. Verify candidates byte for
+// byte before merging. Addition makes dictionary order irrelevant.
+fn sample(records: u64) -> u64 needs { Mac } {
+    let sum: u64 = 0
+    for i in 0..g(records,"count") {
+        let values = g(at(records,i),"allValues")
+        for j in 0..g(values,"count") {
+            let data = at(values,j)
+            let ptr = g(data,"bytes")
+            let len = g(data,"length")
+            if len<=4096 { sum+=Mac.crc(0,ptr,len.to_u32());continue }
+            let first = Mac.crc(0,ptr,1024)
+            let mid = Mac.crc(first,ptr+(len/2)-512,1024)
+            sum+=Mac.crc(mid,ptr+len-1024,1024)
+        }
+    }
+    sum+1
+}
+fn largeRecord(db: u64,records: u64,title: str,src: str,kind: u64,count: u64,budget: u64,size: u64) -> u64 needs { Mac } {
+    if size>budget || root(db)=="" { return 0 }
+    let t = stamp()
+    let hash = sample(records)
+    let candidates = query(db,"SELECT id FROM clips WHERE hash=${hash} AND bytes=${size} AND folder!='' ORDER BY seen DESC")
+    let matchID: u64 = 0
+    while Mac.step(candidates)==100 {
+        let id = Mac.intCol(candidates,0)
+        let token = Mac.pool()
+        let same = has(a(records,"isEqualToArray:",readClip(db,id)),1)
+        Mac.pop(token)
+        if same { matchID=id;break }
+    }
+    let _ = Mac.finish(candidates)
+    if matchID!=0 {
+        let u = query(db,"UPDATE clips SET hits=hits+1,seen=${t},source=? WHERE id=${matchID}")
+        let _ = bindText(u,1,src)
+        if run(u) { return matchID }
+        return 0
+    }
+    let name = st(g(g(cls("NSUUID"),"UUID"),"UUIDString"))
+    // Journal the folder first. If the process exits during a write, the
+    // next startup can clean up the partially written files.
+    if !sql(db,"INSERT INTO garbage VALUES ('${name}')") { return 0 }
+    let manifest = external(db,records,name)
+    if manifest!=0 && sql(db,"BEGIN IMMEDIATE") {
+        let q = query(db,"INSERT INTO clips(folder,title,source,kind,created,seen,bytes,hash) VALUES (?,?,?,${kind},${t},${t},${size},${hash})")
+        let _ = bindText(q,1,name)
+        let _ = bindText(q,2,title)
+        let _ = bindText(q,3,src)
+        if run(q) {
+            let id = Mac.last(db)
+            let body = query(db,"INSERT INTO bodies VALUES (${id},?)")
+            let _ = bindData(body,1,manifest)
+            if run(body) && sql(db,"DELETE FROM garbage WHERE name='${name}'") && prune(db,count,budget) && scalar(db,"SELECT id FROM clips WHERE id=${id}")==id && sql(db,"COMMIT") { return id }
+        }
+        let _ = sql(db,"ROLLBACK")
+    }
+    let _ = discardFolder(db,name)
+    0
+}
+// Limit the NSString conversion to a complete UTF-8 prefix. Never expand a
+// 100 MB text item into an NSString just to show a one-line menu title.
+fn prefix(data: u64,n: u64) -> u64 needs { Mac } {
+    if data==0 { return 0 }
+    if g(data,"length")<=n { return stringOf(data) }
+    for i in 0..4 {
+        let text = auto(c(alloc("NSString"),"initWithBytes:length:encoding:",g(data,"bytes"),n-i,4))
+        if text!=0 { return text }
+    }
+    0
+}
+fn previewText(records: u64) -> u64 needs { Mac } {
+    if weight(records)<262144 { return displayText(records) }
+    for i in 0..g(records,"count") {
+        let dict = at(records,i)
+        if val(dict,TEXT)!=0 { return prefix(val(dict,TEXT),40000) }
+        if val(dict,FILE)!=0 { return prefix(val(dict,FILE),4096) }
+    }
+    ns("Large attachment")
+}
+@c_fn("lovely_supply")
+pub fn supply(this: u64,cmd: u64,pb: u64,item: u64,key: u64) {
+    provide { std.Unsafe } { provide { Mac } {
+        let p = Mac.pool()
+        let dict = Mac.associated(item,sel("lovelyData"))
+        let data = a(dict,"objectForKey:",key)
+        if data!=0 { let _ = b(item,"setData:forType:",data,key) }
+        Mac.pop(p)
+    } }
+}

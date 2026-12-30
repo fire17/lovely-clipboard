@@ -1,0 +1,10 @@
+#!/bin/zsh
+set -eu
+args=()
+link=1
+for arg in "$@"; do
+  args+=("${arg//apple-macosx15.0/apple-macosx14.0}")
+  if [[ "$arg" = -c || "$arg" = -S || "$arg" = -E || "$arg" = --version ]]; then link=0; fi
+done
+if (( link )); then args+=(-lobjc -lsqlite3 -lz -lproc -framework AppKit -framework Carbon -framework ApplicationServices -framework QuartzCore -framework ImageIO -framework CoreGraphics -framework CoreFoundation -framework ServiceManagement -Wl,-dead_strip); fi
+exec "${LOVE_CLANG:-/opt/homebrew/opt/llvm@20/bin/clang}" "${args[@]}"

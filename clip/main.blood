@@ -1,0 +1,68 @@
+namespace clip
+
+fn waitEvent(seconds: f64) -> u64 needs { Mac } {
+    let until = real(cls("NSDate"),"dateWithTimeIntervalSinceNow:",seconds)
+    d(app(),"nextEventMatchingMask:untilDate:inMode:dequeue:",std.u64.MAX,until,ns("kCFRunLoopDefaultMode"),1)
+}
+
+fn live(mode: str) -> u8 needs { Mac,std.sys.Stdio } {
+    let testing = mode=="--show" || mode=="--inspect" || mode=="--idle" || mode=="--smoke"
+    if !testing && g(a(cls("NSRunningApplication"),"runningApplicationsWithBundleIdentifier:",ns("com.fire17.LovelyClipboard")),"count")>1 { return 0 }
+    let _ = Mac.umask(63)
+    let db = database(if testing { ":memory:" } else { path() })
+    if db==0 {
+        let _ = alert("Couldn’t open history","Check the permissions on your LovelyClipboard folder in Application Support.","Quit","")
+        return 1
+    }
+    let pb = g(cls("NSPasteboard"),if testing { "pasteboardWithUniqueName" } else { "generalPasteboard" })
+    let state = Controller { db,pb,testing }
+    let init = Mac.pool()
+    if !testing {
+        state.jobs.start(path())
+        if state.jobs.writers!=0 { enqueue(state.jobs.writers,state.jobs.wdb,7,obj("NSMutableDictionary")) }
+    }
+    state.start()
+    if testing {
+        std.sys.Stdio.eprintln("registered hotkey ${state.hot!=0}, status item ${state.bar!=0}")
+        if mode!="--idle" { demo(db) }
+        if mode=="--smoke" { smoke(mut state) }
+        if mode=="--show" || mode=="--inspect" {
+            state.open(3)
+            std.sys.Stdio.eprintln("window ${g(state.ui.window,"windowNumber")}")
+        }
+    } else if pref("launched",0)==0 {
+        save("launched",1)
+        state.open(3)
+    }
+    Mac.pop(init)
+    let end = Mac.tick()+if mode=="--inspect" { 24.0 } else if mode=="--idle" { 60.0 } else { 6.0 }
+    while !state.quit && (!testing || (mode!="--smoke" && Mac.tick()<end)) {
+        let p = Mac.pool()
+        state.pump()
+        Mac.pop(p)
+    }
+    state.hide()
+    if state.hot!=0 { let _ = Mac.unregisterHot(state.hot) }
+    set(g(cls("NSStatusBar"),"systemStatusBar"),"removeStatusItem:",state.item)
+    Mac.drop(state.item)
+    state.jobs.stop()
+    if testing { call(pb,"releaseGlobally") }
+    else if pref("clearQuit",0)==1 { let _ = clear(db,false);reclaim(db) }
+    let _ = Mac.close(db)
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.Unsafe } { provide { std.sys.Host, Mac } {
+        let args = std.os.args()
+        let mode = if args.len()>0 { args[0].clone() } else { "" }
+        let p = Mac.pool()
+        let _ = app()
+        let _ = delegate()
+        setupMenu()
+        call(app(),"finishLaunching")
+        let status = if mode=="--stress" { stress() } else if mode=="--bench" { bench() } else if mode=="--test" { tests() } else { live(mode) }
+        Mac.pop(p)
+        status
+    } }
+}

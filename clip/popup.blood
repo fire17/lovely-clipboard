@@ -1,0 +1,387 @@
+namespace clip
+
+@derive(Copy)
+struct Row {
+    index: u64,root: u64,text: u64,hint: u64,top: f64,h: f64
+}
+struct Popup {
+    recycled: u64 = 0, ticket: u64 = 0, window: u64 = 0, header: u64 = 0, search: u64 = 0, content: u64 = 0, title: u64 = 0
+    entries: Vec<Entry> = [], matches: Vec<Find> = [], rows: Vec<Row> = []
+    query: str = "", selected: u64 = NONE, offset: u64 = 0, scroll: f64 = 0.0
+    preview: u64 = 0, due: f64 = 0.0, fast: bool = false, mods: u64 = 0
+    cycle: u64 = 0, width: f64 = 450.0,height: f64 = 300.0, cap: f64 = 800.0
+    compact: bool = true, cue: u64 = 0, footer: bool = true, icons: bool = false, symbols: bool = true, headerMode: u64 = 0
+    imageHeight: f64 = 40.0, mode: u64 = 0, delay: f64 = 1.5, highlight: u64 = 0
+    pos: u64 = 0, first: bool = true
+}
+fn Popup.setup(mut ui: Popup) needs { Mac } {
+    ui.recycled = g(cls("NSMutableArray"),"new")
+    ui.window = panel(false)
+    let main = g(ui.window,"contentView")
+    ui.content = view(main,"NSView",r(0.0,0.0,450.0,300.0))
+    ui.title = label(main,"LovelyClipboard",r(13.0,270.0,112.0,19.0),13.0,color("secondaryLabelColor"))
+    ui.header = box(main,r(70.0,270.0,365.0,23.0),alpha(color("secondaryLabelColor"),0.1),5.0)
+    let glass = icon(ui.header,symbol("magnifyingglass","Search"),r(5.0,5.0,13.0,13.0))
+    set(glass,"setContentTintColor:",color("secondaryLabelColor"))
+    let f = view(ui.header,"NSTextField",r(22.0,3.0,320.0,17.0))
+    put(f,"setPlaceholderString:","type to search…")
+    set(f,"setFont:",font(13.0,false))
+    set(f,"setBezeled:",0)
+    set(f,"setBordered:",0)
+    set(f,"setDrawsBackground:",0)
+    set(f,"setFocusRingType:",1)
+    set(g(f,"cell"),"setUsesSingleLineMode:",1)
+    set(g(f,"cell"),"setScrollable:",1)
+    ui.search = f
+    let close = icon(ui.header,symbol("xmark.circle.fill","Clear search"),r(340.0,5.0,13.0,13.0))
+    set(close,"setContentTintColor:",color("secondaryLabelColor"))
+}
+fn Popup.resetPreview(mut ui: Popup) needs { Mac } {
+    if ui.preview!=0 { set(ui.preview,"orderOut:",0);Mac.drop(ui.preview);ui.preview = 0 }
+    ui.due = Mac.tick()+if ui.fast { 0.2 } else { ui.delay }
+}
+fn Popup.dismiss(mut ui: Popup) needs { Mac } {
+    if ui.window==0 { return }
+    ui.resetPreview()
+    set(ui.window,"orderOut:",0)
+    set(ui.window,"makeFirstResponder:",0)
+    put(ui.search,"setStringValue:","")
+    if ui.ticket!=0 { call(ui.ticket,"cancel");Mac.drop(ui.ticket);ui.ticket=0 }
+    for row in ui.rows {
+        if row.text!=0 { put(row.text,"setStringValue:","") }
+        if g(row.root,"subviews")!=0 {
+            let subviews=g(row.root,"subviews")
+            if g(subviews,"count")>=3 { set(at(subviews,2),"setImage:",0) }
+            while g(g(row.root,"subviews"),"count")>3 { call(g(g(row.root,"subviews"),"lastObject"),"removeFromSuperview") }
+        }
+    }
+    erase(ui.content)
+    ui.entries = []
+    ui.matches = []
+    ui.rows = []
+    ui.query = ""
+    ui.cycle = 0
+    ui.fast = false
+    ui.selected = NONE
+    ui.scroll = 0.0
+}
+fn Popup.load(mut ui: Popup,db: u64,keep: u64) needs { Mac } {
+    ui.entries = list(db,pref("sort",0),pref("bottom",0)==1)
+    ui.filterRows(keep)
+}
+fn Popup.filterRows(mut ui: Popup,keep: u64) needs { Mac } {
+    ui.matches = filter(ui.entries,ui.query,ui.mode)
+    ui.selected = NONE
+    ui.offset = 0
+    for i in 0..ui.matches.len() {
+        let e = ui.entries[ui.matches[i].index]
+        if e.id==keep { ui.selected = i;break }
+        if ui.selected==NONE && e.pin=="" { ui.selected = i }
+    }
+    if ui.selected==NONE && ui.matches.len()>0 { ui.selected = 0 }
+    ui.resetPreview()
+}
+fn Popup.head(ui: Popup) -> f64 {
+    if ui.headerMode==0 || ui.query!="" { 35.0 } else { 7.0 }
+}
+fn Popup.foot(ui: Popup) -> f64 { if ui.compact { 43.0 } else if ui.footer { 106.0 } else { 5.0 } }
+fn Popup.rowH(ui: Popup,i: u64) -> f64 {
+    if i>=ui.matches.len() { return 22.0 }
+    if ui.entries[ui.matches[i].index].kind==1 { return ui.imageHeight+10.0 }
+    if ui.compact { 29.0 } else if ui.icons { 25.0 } else { 22.0 }
+}
+fn Popup.gap(ui: Popup,i: u64) -> f64 {
+    if i==0 || i>=ui.matches.len() || ui.query!="" { return 0.0 }
+    if (ui.entries[ui.matches[i-1].index].pin=="")!=(ui.entries[ui.matches[i].index].pin=="") { 7.0 } else { 0.0 }
+}
+fn Popup.hint(ui: Popup,i: u64) -> str {
+    if i>=ui.matches.len() {
+        return match i-ui.matches.len() { 0 => if has(ui.mods,SHIFT) { "⇧⌥⌘⌫" } else { "⌥⌘⌫" },1 => "⌘,",3 => "⌘Q",_ => "" }
+    }
+    let key = ui.matches[i].key
+    if key=="" { return "" }
+    let prefix = if has(ui.mods,OPT) { if has(ui.mods,SHIFT) { "⇧⌥" } else { "⌥" } } else if has(ui.mods,SHIFT) { "⇧⌘" } else { "⌘" }
+    "${prefix}${key}"
+}
+fn Popup.tint(ui: Popup,row: Row) needs { Mac } {
+    let active = ui.selected==row.index
+    let bg = if active { alpha(color("controlAccentColor"),0.8) } else { color("clearColor") }
+    let fg = color(if active { "whiteColor" } else { "labelColor" })
+    paint(row.root,bg)
+    if row.text!=0 { set(row.text,"setTextColor:",fg) }
+    set(row.hint,"setTextColor:",alpha(fg,0.7))
+    set(row.hint,"setStringValue:",g(ns(ui.hint(row.index)),"uppercaseString"))
+    if row.index==ui.matches.len() {
+        put(row.text,"setStringValue:",if has(ui.mods,SHIFT) { "Clear all" } else { "Clear" })
+    }
+}
+fn Popup.drawRow(ui: Popup,db: u64,i: u64,top: f64,h: f64) -> Row needs { Mac } {
+    let w = ui.width-10.0
+    let mid = (h-17.0)/2.0
+    let slot = ui.rows.len()
+    let v: u64=0
+    if slot<g(ui.recycled,"count") { v=at(ui.recycled,slot) }
+    else {
+        v = obj("NSView")
+        round(v,4.0)
+        let key = label(v,"",r(0.0,0.0,80.0,17.0),13.0,color("secondaryLabelColor"))
+        set(key,"setAlignment:",2)
+        let _ = label(v,"",r(0.0,0.0,100.0,17.0),13.0,color("labelColor"))
+        let _ = icon(v,0,r(0.0,0.0,17.0,17.0))
+        set(ui.recycled,"addObject:",v)
+    }
+    let children=g(v,"subviews")
+    while g(g(v,"subviews"),"count")>3 { call(g(g(v,"subviews"),"lastObject"),"removeFromSuperview") }
+    let key=at(children,0)
+    let txt=at(children,1)
+    let source=at(children,2)
+    fit(key,r(w-87.0,mid,80.0,17.0))
+    fit(source,r(7.0,mid,17.0,17.0))
+    let _=sub(ui.content,v,r(5.0,ui.height-top-h,w,h))
+    if i<ui.matches.len() {
+        let e = ui.entries[ui.matches[i].index]
+        let x = if ui.icons { 27.0 } else { 8.0 }
+        if ui.icons { set(source,"setImage:",appIcon(e.source)) }
+        if ui.compact && e.pin!="" {
+            let pin = icon(v,symbol("pin.fill","Pinned"),r(w-62.0,mid+2.0,12.0,13.0))
+            set(pin,"setContentTintColor:",color("secondaryLabelColor"))
+        }
+        if e.kind==1 && e.alias=="" {
+            let image = icon(v,symbol("photo","Image"),r(x+2.0,5.0,w-x-62.0,h-10.0))
+            set(image,"setImageAlignment:",4)
+            set(image,"setImageScaling:",0)
+            requestImage(db,e.id,image,ui.ticket)
+        } else {
+            let text = showText(caption(e),ui.symbols)
+            fit(txt,r(x,mid,w-x-60.0,17.0))
+            set(txt,"setStringValue:",text)
+            if ui.query!="" {
+                let hit = rng(text,ns(ui.query),if ui.mode==2 { 1024 } else { 1 })
+                if hit.pos<g(text,"length") && hit.len>0 {
+                    let rich = auto(a(alloc("NSMutableAttributedString"),"initWithString:",text))
+                    let attr = if ui.highlight==1 { "NSUnderline" } else if ui.highlight==2 { "NSObliqueness" } else { "NSFont" }
+                    let v1 = if ui.highlight==1 { num(1) } else if ui.highlight==2 { real(cls("NSNumber"),"numberWithDouble:",0.23) } else { font(13.0,true) }
+                    Mac.attr(fp(),rich,sel("addAttribute:value:range:"),ns(attr),v1,hit.pos,hit.len)
+                    set(txt,"setAttributedStringValue:",rich)
+                }
+            }
+        }
+    } else {
+        let items = ["Clear","Preferences…","About","Quit"]
+        fit(txt,r(8.0,mid,w-110.0,17.0))
+        put(txt,"setStringValue:",items[i-ui.matches.len()])
+    }
+    let row = Row { index: i,root: v,text: txt,hint: key,top,h }
+    ui.tint(row)
+    row
+}
+fn Popup.position(ui: Popup,bar: u64) -> Rect needs { Mac } {
+    let p = mouse()
+    if ui.pos==1 {
+        let button = frame(g(bar,"window"))
+        if button.w>0.0 { p = Point { x: button.x,y: button.y-1.0 } }
+    }
+    let screen = monitor(p)
+    let x = p.x
+    let y = p.y
+    if ui.pos==2 {
+        x = screen.x+(screen.w-ui.width)/2.0
+        y = screen.y+(screen.h+ui.height)/2.0
+    }
+    if ui.pos==3 {
+        x = screen.x+screen.w*pref("posX",5000).to_f64()/10000.0-ui.width/2.0
+        y = screen.y+screen.h*pref("posY",8000).to_f64()/10000.0
+    }
+    if !ui.first {
+        let f = frame(ui.window)
+        x = f.x
+        y = f.y+f.h
+    }
+    r(clamp(x,screen.x,screen.x+screen.w-ui.width),clamp(y-ui.height,screen.y,screen.y+screen.h-ui.height),ui.width,ui.height)
+}
+fn Popup.layout(mut ui: Popup,db: u64,bar: u64,follow: bool) needs { Mac } {
+    let n = ui.matches.len()
+    let body: f64 = 0.0
+    for i in 0..n { body += ui.gap(i)+ui.rowH(i); if body>ui.cap { break } }
+    if n==0 { body = 55.0 }
+    let head = ui.head()
+    ui.height = clamp(head+ui.foot()+body,55.0,ui.cap)
+    let bounds = ui.position(bar)
+    let old = frame(ui.window)
+    if ui.first || old.h!=bounds.h || old.w!=bounds.w { resize(ui.window,bounds) }
+    ui.first = false
+    fit(ui.content,r(0.0,0.0,ui.width,ui.height))
+    let title = pref("title",1)==1
+    let left = if title { 127.0 } else { 15.0 }
+    let w = ui.width-15.0-left
+    fit(ui.header,r(left,ui.height-29.0,w,23.0))
+    fit(ui.title,r(13.0,ui.height-26.0,112.0,17.0))
+    fit(ui.search,r(22.0,3.0,w-44.0,17.0))
+    let close = g(g(ui.header,"subviews"),"lastObject")
+    fit(close,r(w-18.0,5.0,13.0,13.0))
+    set(close,"setHidden:",tr(ui.query==""))
+    set(ui.title,"setHidden:",tr(!title || head<10.0))
+    let _ = real(ui.header,"setAlphaValue:",if head<10.0 { 0.001 } else { 1.0 })
+    if ui.ticket!=0 { call(ui.ticket,"cancel");Mac.drop(ui.ticket);ui.ticket=0 }
+    for row in ui.rows {
+        if row.text!=0 { put(row.text,"setStringValue:","") }
+        if g(row.root,"subviews")!=0 {
+            let subviews=g(row.root,"subviews")
+            if g(subviews,"count")>=3 { set(at(subviews,2),"setImage:",0) }
+            while g(g(row.root,"subviews"),"count")>3 { call(g(g(row.root,"subviews"),"lastObject"),"removeFromSuperview") }
+        }
+    }
+    erase(ui.content)
+    ui.rows = []
+    ui.ticket = Mac.keep(a(cls("NSProgress"),"progressWithTotalUnitCount:",1))
+    let top = head
+    if n==0 {
+        let v = label(ui.content,if ui.query!="" { "No matches" } else { "Copy text, an image or a file to see it here." },r(10.0,ui.height-head-35.0,ui.width-20.0,17.0),13.0,color("secondaryLabelColor"))
+        set(v,"setAlignment:",1)
+    }
+    let end = ui.height-ui.foot()
+    let first: u64 = 0
+    let last = n
+    let fixed: f64 = 0.0
+    while first<n && ui.entries[ui.matches[first].index].pin!="" { fixed+=ui.rowH(first);first+=1 }
+    while last>first && ui.entries[ui.matches[last-1].index].pin!="" { fixed+=ui.rowH(last-1);last-=1 }
+    if last==first || fixed+ui.imageHeight+17.0>end-head { first = 0;last = n;fixed = 0.0 }
+    let sep = if fixed>0.0 && ui.query=="" { 7.0 } else { 0.0 }
+    let space = end-head-fixed-sep
+    let start = last
+    let total: f64 = 0.0
+    while start>first && total+ui.rowH(start-1)+(if fixed==0.0 { ui.gap(start-1) } else { 0.0 })<=space+0.1 {
+        start-=1
+        total+=ui.rowH(start)+if fixed==0.0 { ui.gap(start) } else { 0.0 }
+    }
+    ui.offset = limit(ui.offset,start-first)
+    if follow && ui.selected>=first && ui.selected<last {
+        let from = ui.selected
+        let height = ui.rowH(from)
+        while from>first+ui.offset && height+ui.rowH(from-1)<=space+0.1 { from-=1;height+=ui.rowH(from) }
+        ui.offset = from-first
+    }
+    for i in 0..first { ui.rows.push(ui.drawRow(db,i,top,ui.rowH(i)));top+=ui.rowH(i) }
+    if first>0 && sep>0.0 { line(ui.content,15.0,ui.height-top-4.0,ui.width-30.0);top+=sep }
+    let base = top
+    for i in first+ui.offset..last {
+        let h = ui.rowH(i)
+        let gap = if fixed==0.0 { ui.gap(i) } else { 0.0 }
+        if top+h+gap>base+space+0.1 { break }
+        if gap>0.0 { line(ui.content,15.0,ui.height-top-4.0,ui.width-30.0);top+=gap }
+        ui.rows.push(ui.drawRow(db,i,top,h))
+        top+=h
+    }
+    if last<n {
+        top = end-fixed
+        if sep>0.0 { line(ui.content,15.0,ui.height-top+3.0,ui.width-30.0) }
+        for i in last..n { ui.rows.push(ui.drawRow(db,i,top,ui.rowH(i)));top+=ui.rowH(i) }
+    }
+    if start>first && space>40.0 {
+        let track = clamp(space*space/((last-first).to_f64()*22.0),18.0,space-4.0)
+        let y = ui.height-base-track-(space-track)*ui.offset.to_f64()/(start-first).to_f64()
+        let _ = box(ui.content,r(ui.width-4.0,y,3.0,track),alpha(color("secondaryLabelColor"),0.52),1.5)
+    }
+    ui.cue = 0
+    if ui.compact {
+        line(ui.content,13.0,38.0,ui.width-26.0)
+        let tools = ["gearshape","trash","info.circle","power"]
+        let hints = ["Preferences…  ⌘,","Clear unpinned items  ⌥⌘⌫","About LovelyClipboard","Quit LovelyClipboard  ⌘Q"]
+        let tags = [31u64,30,32,33]
+        for j in 0..4 {
+            let btn = press(ui.content,"",tags[j],r(8.0+j.to_f64()*30.0,5.0,28.0,28.0))
+            set(btn,"setBordered:",0)
+            set(btn,"setImage:",symbol(tools[j],hints[j]))
+            set(btn,"setContentTintColor:",color("secondaryLabelColor"))
+            put(btn,"setToolTip:",hints[j])
+            put(btn,"setAccessibilityLabel:",hints[j])
+        }
+        ui.cue = label(ui.content,"",r(131.0,10.0,ui.width-147.0,17.0),12.0,color("secondaryLabelColor"))
+        set(ui.cue,"setAlignment:",2)
+        ui.explain()
+    }
+    if ui.footer {
+        line(ui.content,15.0,ui.height-end-7.0,ui.width-30.0)
+        for i in 0..4 { ui.rows.push(ui.drawRow(db,n+i,end+13.0+22.0*i.to_f64(),22.0)) }
+    }
+    ui.resetPreview()
+}
+fn Popup.show(mut ui: Popup,db: u64,bar: u64,pos: u64) needs { Mac } {
+    if ui.window==0 { ui.setup() }
+    ui.first = true
+    ui.pos = pos
+    ui.mods = 0
+    ui.mode = pref("mode",0)
+    ui.footer = pref("footMode",0)==1
+    ui.compact = pref("footMode",0)==0
+    ui.symbols = pref("symbols",1)==1
+    ui.icons = pref("icons",1)==1
+    ui.headerMode = pref("header",0)
+    ui.highlight = pref("highlight",0)
+    ui.imageHeight = pref("imageHeight",40).to_f64()
+    ui.delay = pref("delay",1500).to_f64()/1000.0
+    let screen = monitor(mouse())
+    ui.width = clamp(pref("width",450).to_f64(),290.0,screen.w)
+    ui.cap = clamp(pref("height",800).to_f64(),250.0,screen.h)
+    ui.load(db,0)
+    ui.layout(db,bar,true)
+    call(ui.window,"orderFrontRegardless")
+    call(ui.window,"makeKeyWindow")
+    set(ui.window,"makeFirstResponder:",ui.search)
+    let editor = g(ui.window,"firstResponder"); if has(a(editor,"respondsToSelector:",sel("setAutomaticSpellingCorrectionEnabled:")),1) { set(editor,"setAutomaticSpellingCorrectionEnabled:",0) }
+    call(ui.window,"displayIfNeeded")
+}
+fn Popup.select(mut ui: Popup,i: u64,db: u64,bar: u64) needs { Mac } {
+    if i==ui.selected || i>=ui.matches.len()+if ui.footer { 4 } else { 0 } { return }
+    let prior = ui.selected
+    ui.selected = i
+    ui.explain()
+    ui.resetPreview()
+    let visible = false
+    for row in ui.rows {
+        if row.index==i { visible = true }
+        if row.index==prior || row.index==i { ui.tint(row) }
+    }
+    if !visible { ui.layout(db,bar,true) }
+}
+fn Popup.hit(ui: Popup,point: Point) -> u64 {
+    let y = ui.height-point.y
+    if point.x<4.0 || point.x>ui.width-4.0 { return NONE }
+    for row in ui.rows { if y>=row.top && y<row.top+row.h { return row.index } }
+    NONE
+}
+fn Popup.updatePreview(mut ui: Popup,db: u64) needs { Mac } {
+    if ui.preview!=0 || ui.selected>=ui.matches.len() || ui.delay==0.0 || Mac.tick()<ui.due { return }
+    for row in ui.rows {
+        if row.index==ui.selected {
+            let e = ui.entries[ui.matches[ui.selected].index]
+            let top = row.top+row.h/2.0
+            let q = g(Mac.associated(cls("NSCache"),sel("lovelyImages")),"unsignedLongLongValue")
+            if q==0 {
+                let items = readClip(db,e.id)
+                ui.preview=showPreview(e,ui.window,top,shorten(previewText(items),10000),if e.kind==1 { thumbnail(items,650) } else { 0 })
+                ui.fast=true
+            } else {
+                let j=obj("NSMutableDictionary")
+                add(j,"id",num(e.id))
+                add(j,"kind",num(e.kind))
+                add(j,"top",num(top.to_u64()))
+                add(j,"ticket",ui.ticket)
+                ui.due=Mac.tick()+3600.0
+                enqueue(q,g(Mac.associated(cls("NSCache"),sel("lovelyImageDB")),"unsignedLongLongValue"),8,j)
+            }
+            return
+        }
+    }
+}
+
+fn Popup.explain(ui: Popup) needs { Mac } {
+    if !ui.compact || ui.cue==0 { return }
+    let paused = pref("paused",0)==1
+    let willPaste = (pref("paste",1)==1)!=has(ui.mods,OPT)
+    let plain = (pref("plain",0)==1)!=has(ui.mods,SHIFT)
+    let action = if !willPaste || Mac.trusted()==0 { "Copy" } else if plain { "Paste plain text" } else { "Paste" }
+    let pin = if ui.selected<ui.matches.len() && ui.entries[ui.matches[ui.selected].index].pin!="" { "Unpin" } else { "Pin" }
+    let hint = if paused { "History paused" } else if ui.matches.len()==0 { "" } else if ui.width<340.0 { "${action}  ↩" } else { "${pin}  ⌥P      ${action}  ↩" }
+    put(ui.cue,"setStringValue:",hint)
+}

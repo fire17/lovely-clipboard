@@ -1,0 +1,243 @@
+namespace desktop
+// Desktop text store. The menu keeps a 512-byte UTF-8 prefix and a reference.
+// Full values stay in separate files and are read only to restore or deduplicate.
+struct Item { id: u64, pinned: bool, preview: str, bytes: u64, uses: u64 = 1 }
+struct History {
+    items: Vec<Item> = [], hits: Vec<u64> = [], cursor: u64 = 0, next: u64 = 1
+    dir: str = "", query: str = "", paused: bool = false, total: u64 = 0
+}
+fn minN(x: u64,y: u64) -> u64 { if x<y { x } else { y } }
+fn short(s: str,n: u64) -> str {
+    let end = minN(n,s.len())
+    while end>0 && !s.is_char_boundary(end) { end-=1 }
+    s[0..end].clone()
+}
+fn preview(s: str) -> str {
+    std.text.replace(std.text.replace(std.text.replace(short(s,512),"\r",""),"\n","⏎"),"\t","⇥")
+}
+fn History.file(h: History,id: u64) -> str { "${h.dir}/${id}.clip" }
+fn History.filter(mut h: History,q: str) {
+    h.query=q.clone()
+    let needle = std.text.lower(q)
+    h.hits = []
+    h.cursor = 0
+    for pin in [true,false] {
+        for i in 0..h.items.len() {
+            if h.items[i].pinned!=pin { continue }
+            if q=="" || std.text.lower(h.items[i].preview).contains(needle) { h.hits.push(i) }
+        }
+    }
+}
+fn History.line(h: History,i: u64) -> str {
+    let row = h.items[h.hits[i]]
+    let mark = if row.pinned { "★  " } else { "" }
+    let number = if i<9 { "  ${i+1}     " } else { "         " }
+    "${number}${mark}${short(row.preview,180)}"
+}
+fn History.persist(h: History) needs { std.sys.Fs } {
+    let s = "LC1 ${h.next}\n"
+    for row in h.items {
+        let pin = if row.pinned { 1u64 } else { 0u64 }
+        s.push("${row.id} ${pin} ${row.uses} ${row.bytes} ${row.preview}\n")
+    }
+    try { std.sys.Fs.write_atomic("${h.dir}/history",s)? } catch { _ => () }
+}
+fn History.load(mut h: History,base: str) needs { std.sys.Fs } {
+    h.dir=base.clone()
+    try { std.sys.Fs.make_dir_all(base)? } catch { _ => return }
+    let data = std.sys.Fs.read_text("${base}/history") ?? ""
+    let start: u64 = 0
+    let bytes: [u8] = data
+    for i in 0..bytes.len {
+        if bytes[i]!=10 { continue }
+        let line = data[start..i]
+        start=i+1
+        if line.starts_with("LC1 ") { h.next=std.num.parse_u64(line[4..line.len()]) ?? 1;continue }
+        let fields: Vec<u64> = []
+        let off: u64 = 0
+        let raw: [u8] = line
+        for j in 0..raw.len {
+            if raw[j]==32 {
+                fields.push(std.num.parse_u64(line[off..j]) ?? 0)
+                off=j+1
+                if fields.len()==4 { break }
+            }
+        }
+        if fields.len()==4 && fields[0]>0 && fields[0]<h.next && fields[3]<=134217728 && h.items.len()<999 {
+            h.items.push(Item { id: fields[0],pinned: fields[1]==1,uses: fields[2],bytes: fields[3],preview: line[off..line.len()].clone() })
+            h.total+=fields[3]
+        }
+    }
+    h.filter("")
+}
+fn History.dropItem(mut h: History,i: u64) needs { std.sys.Fs } {
+    if i>=h.items.len() { return }
+    try { std.sys.Fs.remove(h.file(h.items[i].id))? } catch { _ => () }
+    h.total-=h.items[i].bytes
+    try { let _ = h.items.remove(i)? } catch { _ => () }
+}
+fn History.remember(mut h: History,s: str) -> bool needs { std.sys.Fs } {
+    if h.paused || s.len()==0 || s.len()>134217728 || s.trim()=="" { return false }
+    let head = preview(s)
+    let id = h.next
+    let pin = false
+    let uses: u64 = 1
+    for i in 0..h.items.len() {
+        let old = h.items[i]
+        if old.bytes==s.len() && old.preview==head && (std.sys.Fs.read_text(h.file(old.id)) ?? "")==s {
+            id=old.id
+            pin=old.pinned
+            uses=old.uses+1
+            try { let _ = h.items.remove(i)? } catch { _ => return false }
+            break
+        }
+    }
+    if id==h.next {
+        while h.items.len()>=999 || h.total+s.len()>268435456 {
+            let i = h.items.len()
+            while i>0 && h.items[i-1].pinned { i-=1 }
+            if i==0 { return false }
+            h.dropItem(i-1)
+        }
+        try { std.sys.Fs.write_atomic(h.file(id),s)? } catch { _ => return false }
+        h.total+=s.len()
+        h.next+=1
+    }
+    try { h.items.insert(0,Item { id,pinned: pin,uses,bytes: s.len(),preview: head })? } catch { _ => return false }
+    h.persist()
+    let filter = h.query.clone()
+    h.filter(filter)
+    true
+}
+fn History.select(mut h: History,i: u64) {
+    if h.hits.len()>0 { h.cursor=minN(i,h.hits.len()-1) } else { h.cursor=0 }
+}
+fn History.manage(mut h: History,what: u64) needs { std.sys.Fs } {
+    if what==5 { h.paused= !h.paused;return }
+    if what==6 {
+        let n = h.items.len()
+        while n>0 { n-=1;if !h.items[n].pinned { h.dropItem(n) } }
+    } else if h.cursor<h.hits.len() {
+        let index=h.hits[h.cursor]
+        if what==3 { h.items[index].pinned= !h.items[index].pinned }
+        if what==4 { h.dropItem(index) }
+    }
+    h.persist()
+    let q = h.query.clone()
+    h.filter(q)
+}
+fn History.selected(h: History) -> str needs { std.sys.Fs } {
+    if h.cursor>=h.hits.len() { return "" }
+    std.sys.Fs.read_text(h.file(h.items[h.hits[h.cursor]].id)) ?? ""
+}
+fn basic() -> u8 {
+    let h=History {}
+    h.items.push(Item { id: 1,pinned: false,preview: preview("One\n🌎"),bytes: 8 })
+    h.items.push(Item { id: 2,pinned: true,preview: "Two",bytes: 3 })
+    h.filter("")
+    if h.hits.len()!=2 || h.hits[0]!=1 { return 2 }
+    h.filter("ONE")
+    if h.hits.len()!=1 || !h.line(0).contains("🌎") { return 3 }
+    0
+}
+struct Request { op: u64,win: u64,id: u64 = 0, value: str = "",stamp: u64 = 0 }
+struct Reply { items: Vec<Item>, text: str, stamp: u64 }
+fn History.lookup(h: History,id: u64) -> u64 {
+    for i in 0..h.items.len() { if h.items[i].id==id { return i } }
+    h.items.len()
+}
+fn History.selectedID(h: History) -> u64 {
+    if h.cursor>=h.hits.len() { 0 } else { h.items[h.hits[h.cursor]].id }
+}
+fn History.absorb(mut h: History,move items: Vec<Item>) {
+    let old=h.selectedID()
+    h.items=move items
+    let q=h.query.clone()
+    h.filter(q)
+    if q!="" {
+        for i in 0..h.hits.len() { if h.items[h.hits[i]].id==old { h.cursor=i;break } }
+    }
+}
+fn background(incoming: std.sync.Channel<Request>,results: std.sync.Channel<Reply>) -> u64 needs { std.sys.Fs,Worker } {
+        let h=History {}
+        let hotID:u64=0
+        let hotText=""
+        loop {
+            let req=try { incoming.recv()? } catch { _ => break }
+            let Request { op,win,id,value,stamp }=move req
+            if op==10 { releasePages();continue }
+            let text=""
+            if op==0 { h.load(value) }
+            else if op==8 {
+                let data=fetch(win,id,stamp,move value)
+                if !h.remember(data) { continue }
+            } else if op==6 {
+                h.manage(6)
+                hotID=0
+                hotText=""
+            } else {
+                let i=h.lookup(id)
+                if i==h.items.len() { continue }
+                if op==2 {
+                    if id==hotID { text=hotText.clone() }
+                    else { text=std.sys.Fs.read_text(h.file(id)) ?? "" }
+                    if text.len()<=131072 && h.items[i].uses>1 { hotID=id;hotText=text.clone() }
+                    if text!="" {
+                        try {
+                            let entry=h.items.remove(i)?
+                            entry.uses+=1
+                            h.items.insert(0,move entry)?
+                        } catch { _ => () }
+                    }
+                } else if op==3 { h.items[i].pinned= !h.items[i].pinned }
+                else if op==4 {
+                    h.dropItem(i)
+                    if hotID==id { hotID=0;hotText="" }
+                }
+            }
+            let rows:Vec<Item>=[]
+            for e in h.items { rows.push(Item { id:e.id,pinned:e.pinned,preview:e.preview.clone(),bytes:e.bytes,uses:e.uses }) }
+            let done=results.send(Reply { items:move rows,text:move text,stamp:stamp })
+            if done is .Err { break }
+            if win!=0 { notify(win) }
+            if op==2 || op==3 || op==4 { h.persist() }
+        }
+        0
+}
+fn checkWorker(tx: std.sync.Sink<Request>,rx: std.sync.Channel<Reply>,dir: str) -> u8 needs { std.sys.Fs } {
+    let h=History {}
+    h.load(dir)
+    if !h.remember("Test · 変換🌎") { return 31 }
+    let item=h.selectedID()
+    for op in [0u64,3,2,2,2,4] {
+        let r=tx.try_send(Request { op,win:0,id:item,value:dir.clone(),stamp:867 })
+        if r is .Err { return 32 }
+        let reply=try { rx.recv()? } catch { _ => return 33 }
+        if op==2 && (reply.text!="Test · 変換🌎" || reply.stamp!=867) { return 34 }
+        if op==3 && (reply.items.len()==0 || !reply.items[0].pinned) { return 35 }
+        if op==4 && reply.items.len()!=0 { return 36 }
+    }
+    0
+}
+pub fn main() -> u8 {
+    provide { std.Unsafe } { provide { std.sys.Host, OS, Worker, std.tasks.PoolTasks } {
+        let args=std.os.args()
+        let status=basic()
+        if status!=0 || (args.len()>0 && args[0]=="--test") { return status }
+        let ch=std.sync.Channel.new<Request>(6)
+        let tx=ch.sink()
+        let rx=std.sync.Channel.new<Reply>(3)
+        let result:u8=0
+        scope(max_concurrency = 2) {
+            let worker=fork { background(ch,rx) }
+            result=run(args.len()>0 && args[0]=="--smoke",tx,rx)
+            std.sync.Channel.close(ch)
+            std.sync.Channel.close(rx)
+            let _=std.tasks.Task.join_ok(move worker)
+        }
+        std.sync.Channel.release(move ch)
+        std.sync.Sink.release(move tx)
+        std.sync.Channel.release(move rx)
+        result
+    } }
+}

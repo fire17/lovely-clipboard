@@ -1,0 +1,7 @@
+Package {
+    name: "desktop"
+    version: "1.0.0"
+    entry: "desktop.main"
+    caps: [.Scheduler, .Clock, .Env, .Fs, .Stdio]
+    ffi: Ffi { symbols: ["*", "@indirect"] }
+}

@@ -1,0 +1,80 @@
+namespace clip
+struct Find {
+    index: u64, score: u64 = 0, key: str = ""
+}
+// Prefer a tight run of characters near the start of the title.
+fn fuzzy(s: str,q: str) -> u64 {
+    let bytes: [u8] = s
+    let key: [u8] = q
+    if key.len==0 { return 1 }
+    let j: u64 = 0
+    let start: u64 = 0
+    for i in 0..bytes.len {
+        if bytes[i]!=key[j] { continue }
+        if j==0 { start = i }
+        j += 1
+        if j==key.len { return 1+start+4*(i+1-start-j) }
+    }
+    0
+}
+fn filter(entries: Vec<Entry>,q: str,mode: u64) -> Vec<Find> needs { Mac } {
+    let found: Vec<Find> = []
+    let token = Mac.pool()
+    let needle = ns(q)
+    let lower = std.text.lower(q)
+    let pinCount: u64 = 0
+    let passes = if mode==3 { 3u64 } else { 1u64 }
+    for pass in 0..passes {
+        let kind = if mode!=3 { mode } else if pass==0 { 0u64 } else if pass==1 { 2u64 } else { 1u64 }
+        for i in 0..entries.len() {
+            let e = entries[i]
+            let score: u64 = 1
+            if q!="" {
+                if kind==1 { score = fuzzy(e.folded,lower) }
+                else if kind==2 {
+                    if rng(ns(caption(e)),needle,1024).pos==0x7fffffffffffffff { score = 0 }
+                } else if !e.folded.contains(lower) { score = 0 }
+            }
+            if score!=0 {
+                if e.pin!="" { pinCount += 1 }
+                found.push(Find { index: i,score,key: e.pin.clone() })
+            }
+        }
+        if found.len()>0 {
+            if kind==1 && q!="" && pinCount==0 {
+                found.sort_by(|x: Find,y: Find| -> Ordering { x.score.cmp(y.score) })
+            }
+            break
+        }
+    }
+    Mac.pop(token)
+    let n: u64 = 0
+    for i in 0..found.len() {
+        if found[i].key=="" {
+            n += 1
+            if n<=10 { found[i].key = "${n%10}" }
+        }
+    }
+    found
+}
+fn showText(raw: str,symbols: bool) -> u64 needs { Mac } {
+    let text = ns(raw)
+    if !symbols { return replace(replace(trim(text),"\n"," "),"\t"," ") }
+    let clean = replace(replace(replace(text,"\r\n","\n"),"\n","⏎"),"\t","⇥")
+    let len = g(clean,"length")
+    let l: u64 = 0
+    let h = len
+    while l<h && a(clean,"characterAtIndex:",l)&65535==32 { l+=1 }
+    while h>l && a(clean,"characterAtIndex:",h-1)&65535==32 { h-=1 }
+    if l==0 && h==len { return clean }
+    let out = obj("NSMutableString")
+    for i in 0..l { set(out,"appendString:",ns("·")) }
+    set(out,"appendString:",a(a(clean,"substringToIndex:",h),"substringFromIndex:",l))
+    for i in h..len { set(out,"appendString:",ns("·")) }
+    out
+}
+test "fuzzy ordering" {
+    assert fuzzy("abc","abc")==1
+    assert fuzzy("axbc","abc")>1
+    assert fuzzy("acb","abc")==0
+}

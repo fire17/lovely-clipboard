@@ -1,0 +1,166 @@
+namespace clip
+
+// Apple silicon. Integer and pointer arguments occupy the general registers.
+// Floating point, aggregate and C callback signatures are declared separately.
+@derive(Copy)
+@repr(C) struct Rect { x: f64, y: f64, w: f64, h: f64 }
+@derive(Copy)
+@repr(C) struct Point { x: f64, y: f64 }
+@derive(Copy)
+@repr(C) struct Span { pos: u64, len: u64 }
+@derive(Copy)
+@repr(C) struct EventKind { family: u32, kind: u32 }
+extern service Mac {
+    fn quality(attr: u64,qos: u32,priority: i32) -> u64 = "dispatch_queue_attr_make_with_qos_class"
+    fn queue(name: std.ffi.CStr,opts: u64) -> u64 = "dispatch_queue_create"
+    fn submit(queue: u64,ctx: u64,work: u64) = "dispatch_async_f"
+    fn join(queue: u64,ctx: u64,work: u64) = "dispatch_sync_f"
+    fn dispose(queue: u64) = "dispatch_release"
+    fn lock(o: u64) -> i32 = "objc_sync_enter"
+    fn unlock(o: u64) -> i32 = "objc_sync_exit"
+    fn dbPath(db: u64,s: std.ffi.CStr) -> std.ffi.CStr = "sqlite3_db_filename"
+    fn crc(seed: u64,data: u64,n: u32) -> u64 = "crc32"
+    fn equal(x: u64,y: u64,n: u64) -> i32 = "memcmp"
+    @c_symbol("lovely_worker") fn worker() -> std.ffi.CFn<fn(u64) -> ()>
+    @c_symbol("lovely_supply") fn supplier() -> std.ffi.CFn<fn(u64,u64,u64,u64,u64) -> ()>
+    @indirect fn wake(fp: u64,o: u64,s: u64,t: u64,x: f64,y: f64,flags: u64,ts: f64,w: u64,ctx: u64,sub: i16,i: u64,j: u64) -> u64
+    fn open(@ptr file: [u8],mut db: u64) -> i32 = "sqlite3_open"
+    fn close(db: u64) -> i32 = "sqlite3_close"
+    fn exec(db: u64,@ptr sql: [u8],cb: u64,t: u64,err: u64) -> i32 = "sqlite3_exec"
+    fn prepare(db: u64,@ptr sql: [u8],n: i32,mut stmt: u64,tail: u64) -> i32 = "sqlite3_prepare_v2"
+    fn bind(stmt: u64,i: i32,@ptr s: [u8],n: i32,free: u64) -> i32 = "sqlite3_bind_text"
+    fn bindBlob(stmt: u64,i: i32,p: u64,n: i32,free: u64) -> i32 = "sqlite3_bind_blob"
+    fn step(stmt: u64) -> i32 = "sqlite3_step"
+    fn finish(stmt: u64) -> i32 = "sqlite3_finalize"
+    fn intCol(stmt: u64,i: i32) -> u64 = "sqlite3_column_int64"
+    fn textCol(stmt: u64,i: i32) -> std.ffi.CStr = "sqlite3_column_text"
+    fn blob(stmt: u64,i: i32) -> u64 = "sqlite3_column_blob"
+    fn size(stmt: u64,i: i32) -> i32 = "sqlite3_column_bytes"
+    fn last(db: u64) -> u64 = "sqlite3_last_insert_rowid"
+    fn pool() -> u64 = "objc_autoreleasePoolPush"
+    fn pop(p: u64) = "objc_autoreleasePoolPop"
+    fn cls(@ptr name: [u8]) -> u64 = "objc_getClass"
+    fn sel(@ptr name: [u8]) -> u64 = "sel_registerName"
+    @c_symbol("objc_msgSend") fn send() -> std.ffi.CFn<fn() -> ()>
+    @indirect fn get(fp: u64,o: u64,s: u64) -> u64
+    @indirect fn one(fp: u64,o: u64,s: u64,v: u64) -> u64
+    @indirect fn two(fp: u64,o: u64,s: u64,v: u64,w: u64) -> u64
+    @indirect fn three(fp: u64,o: u64,s: u64,v: u64,w: u64,z: u64) -> u64
+    @indirect fn four(fp: u64,o: u64,s: u64,v: u64,w: u64,z: u64,k: u64) -> u64
+    @indirect fn frame(fp: u64,o: u64,s: u64) -> Rect
+    @indirect fn pt(fp: u64,o: u64,s: u64) -> Point
+    @indirect fn real(fp: u64,o: u64,s: u64) -> f64
+    @indirect fn dbl(fp: u64,o: u64,s: u64,v: f64) -> u64
+    @indirect fn rect(fp: u64,o: u64,s: u64,x: f64,y: f64,w: f64,h: f64) -> u64
+    @indirect fn window(fp: u64,o: u64,s: u64,x: f64,y: f64,w: f64,h: f64,mask: u64,b: u64,d: u8) -> u64
+    @indirect fn resize(fp: u64,o: u64,s: u64,x: f64,y: f64,w: f64,h: f64,d: u8)
+    @indirect fn range(fp: u64,o: u64,s: u64,key: u64,opt: u64) -> Span
+    @indirect fn makeImage(fp: u64,o: u64,s: u64,image: u64,w: f64,h: f64) -> u64
+    @indirect fn subst(fp: u64,o: u64,s: u64,q: u64,t: u64,flags: u64,location: u64,len: u64) -> u64
+    @indirect fn attr(fp: u64,o: u64,s: u64,key: u64,val: u64,location: u64,len: u64)
+    @indirect fn utf(fp: u64,o: u64,s: u64,@ptr bytes: [u8],len: u64,enc: u64) -> u64
+    @indirect fn strval(fp: u64,o: u64,s: u64) -> std.ffi.CStr
+    fn tick() -> f64 = "CFAbsoluteTimeGetCurrent"
+    fn umask(mask: u16) -> u16 = "umask"
+    fn filename() -> u64 = "NSHomeDirectory"
+    fn tmp() -> u64 = "NSTemporaryDirectory"
+    fn pid() -> i32 = "getpid"
+    fn usage(pid: i32,version: i32,mut data: Usage) -> i32 = "proc_pid_rusage"
+    fn release(o: u64) = "CFRelease"
+    fn keep(o: u64) -> u64 = "objc_retain"
+    fn drop(o: u64) = "objc_release"
+    fn imageSource(data: u64,opt: u64) -> u64 = "CGImageSourceCreateWithData"
+    fn thumb(src: u64,idx: u64,opt: u64) -> u64 = "CGImageSourceCreateThumbnailAtIndex"
+    fn trusted() -> u8 = "AXIsProcessTrusted"
+    fn key(src: u64,code: u16,down: u8) -> u64 = "CGEventCreateKeyboardEvent"
+    fn flags(e: u64,f: u64) = "CGEventSetFlags"
+    fn post(loc: u32,e: u64) = "CGEventPost"
+    fn protocolNamed(name: std.ffi.CStr) -> u64 = "objc_getProtocol"
+    fn conform(o: u64,p: u64) -> u8 = "class_addProtocol"
+    fn allocClass(base: u64,name: std.ffi.CStr,size: u64) -> u64 = "objc_allocateClassPair"
+    fn addMethod(t: u64,s: u64,imp: u64,types: std.ffi.CStr) -> u8 = "class_addMethod"
+    fn register(t: u64) = "objc_registerClassPair"
+    fn associate(obj: u64,key: u64,val: u64,policy: u64) = "objc_setAssociatedObject"
+    fn associated(obj: u64,key: u64) -> u64 = "objc_getAssociatedObject"
+    fn target() -> u64 = "GetApplicationEventTarget"
+    fn registerHot(key: u32,mods: u32,id: u64,target: u64,opt: u32,mut ref: u64) -> i32 = "RegisterEventHotKey"
+    fn unregisterHot(ref: u64) -> i32 = "UnregisterEventHotKey"
+    fn makeEvent(a: u64,family:u32,kind:u32,time:f64,attrs:u32,mut out:u64) -> i32 = "CreateEvent"
+    fn dispatchEvent(e:u64,target:u64) -> i32 = "SendEventToEventTarget"
+    fn freeEvent(e:u64) = "ReleaseEvent"
+    fn install(t: u64,cb: u64,count: u32,mut kind: EventKind,data: u64,ref: u64) -> i32 = "InstallEventHandler"
+    @c_symbol("lovelyclipboard_action") fn callback() -> std.ffi.CFn<fn(u64,u64,u64) -> ()>
+    @c_symbol("lovelyclipboard_hot") fn hotcallback() -> std.ffi.CFn<fn(u64,u64,u64) -> i32>
+    @c_symbol("lovelyclipboard_reopen") fn reopen() -> std.ffi.CFn<fn(u64,u64,u64,u8) -> u8>
+}
+fn cls(s: str) -> u64 needs { Mac } { Mac.cls("${s}\0") }
+fn sel(s: str) -> u64 needs { Mac } { Mac.sel("${s}\0") }
+fn fp() -> u64 needs { Mac } { Mac.send().raw() }
+fn g(o: u64,s: str) -> u64 needs { Mac } { Mac.get(fp(),o,sel(s)) }
+fn a(o: u64,s: str,x: u64) -> u64 needs { Mac } { Mac.one(fp(),o,sel(s),x) }
+fn b(o: u64,s: str,x: u64,y: u64) -> u64 needs { Mac } { Mac.two(fp(),o,sel(s),x,y) }
+fn c(o: u64,s: str,x: u64,y: u64,z: u64) -> u64 needs { Mac } { Mac.three(fp(),o,sel(s),x,y,z) }
+fn d(o: u64,s: str,x: u64,y: u64,z: u64,w: u64) -> u64 needs { Mac } { Mac.four(fp(),o,sel(s),x,y,z,w) }
+fn real(o: u64,s: str,v: f64) -> u64 needs { Mac } { Mac.dbl(fp(),o,sel(s),v) }
+fn set(o: u64,s: str,v: u64) needs { Mac } { let _ = a(o,s,v) }
+fn put(o: u64,s: str,v: str) needs { Mac } { set(o,s,ns(v)) }
+fn call(o: u64,s: str) needs { Mac } { let _ = g(o,s) }
+fn auto(o: u64) -> u64 needs { Mac } { g(o,"autorelease") }
+fn alloc(s: str) -> u64 needs { Mac } { g(cls(s),"alloc") }
+fn obj(s: str) -> u64 needs { Mac } { auto(g(cls(s),"new")) }
+fn ns(t: str) -> u64 needs { Mac } { auto(Mac.utf(fp(),alloc("NSString"),sel("initWithBytes:length:encoding:"),t,t.len(),4)) }
+fn st(o: u64) -> str needs { Mac } { if o==0 { return "" }; Mac.strval(fp(),o,sel("UTF8String")).to_str() ?? "" }
+fn at(o: u64,i: u64) -> u64 needs { Mac } { a(o,"objectAtIndex:",i) }
+fn val(o: u64,k: str) -> u64 needs { Mac } { a(o,"objectForKey:",ns(k)) }
+fn add(o: u64,k: str,v: u64) needs { Mac } { if v!=0 { let _ = b(o,"setObject:forKey:",v,ns(k)) } }
+fn num(n: u64) -> u64 needs { Mac } { a(cls("NSNumber"),"numberWithUnsignedLongLong:",n) }
+fn tr(flag: bool) -> u64 { if flag { 1 } else { 0 } }
+fn has(flags: u64,mask: u64) -> bool { flags & mask != 0 }
+fn defaults() -> u64 needs { Mac } { g(cls("NSUserDefaults"),"standardUserDefaults") }
+fn pref(key: str,backup: u64) -> u64 needs { Mac } {
+    let v = val(defaults(),key)
+    if v==0 { backup } else { g(v,"unsignedLongLongValue") }
+}
+fn save(key: str,v: u64) needs { Mac } { add(defaults(),key,num(v)) }
+fn app() -> u64 needs { Mac } { g(cls("NSApplication"),"sharedApplication") }
+fn workspace() -> u64 needs { Mac } { g(cls("NSWorkspace"),"sharedWorkspace") }
+fn modifiers() -> u64 needs { Mac } { g(cls("NSEvent"),"modifierFlags") & 0x1e0000 }
+fn frame(o: u64) -> Rect needs { Mac } { Mac.frame(fp(),o,sel("frame")) }
+fn mouse() -> Point needs { Mac } { Mac.pt(fp(),cls("NSEvent"),sel("mouseLocation")) }
+fn r(x: f64,y: f64,w: f64,h: f64) -> Rect { Rect { x,y,w,h } }
+fn clamp(v: f64,low: f64,high: f64) -> f64 { if v<low { low } else if v>high { high } else { v } }
+fn limit(a1: u64,b1: u64) -> u64 { if a1<b1 { a1 } else { b1 } }
+fn rng(s: u64,q: u64,opt: u64) -> Span needs { Mac } { Mac.range(fp(),s,sel("rangeOfString:options:"),q,opt) }
+fn shorten(s: u64,n: u64) -> u64 needs { Mac } {
+    if g(s,"length")<=n { return s }
+    let edge = a(s,"characterAtIndex:",n-1) & 0xffff
+    a(s,"substringToIndex:",if edge>=0xd800 && edge<=0xdbff { n-1 } else { n })
+}
+fn replace(s: u64,x: str,y: str) -> u64 needs { Mac } { b(s,"stringByReplacingOccurrencesOfString:withString:",ns(x),ns(y)) }
+fn trim(s: u64) -> u64 needs { Mac } { a(s,"stringByTrimmingCharactersInSet:",g(cls("NSCharacterSet"),"whitespaceAndNewlineCharacterSet")) }
+fn signal(tag: u64) needs { Mac } { Mac.associate(app(),sel("lovelyclipboardEvent"),num(tag),1) }
+@c_fn("lovelyclipboard_action")
+pub fn actionCallback(this: u64,cmd: u64,sender: u64) {
+    provide { std.Unsafe } { provide { Mac } { signal(g(sender,"tag")) } }
+}
+@c_fn("lovelyclipboard_hot")
+pub fn hotCallback(next: u64,event: u64,data: u64) -> i32 {
+    provide { std.Unsafe } { provide { Mac } { signal(2);wakeMenu() } }
+    0
+}
+@c_fn("lovelyclipboard_reopen")
+pub fn reopenCallback(this: u64,cmd: u64,sender: u64,open: u8) -> u8 {
+    provide { std.Unsafe } { provide { Mac } { signal(3);wakeMenu() } }
+    1
+}
+fn delegate() -> u64 needs { Mac } {
+    let type = Mac.allocClass(cls("NSObject"),c"LovelyClipboardController",0)
+    let _ = Mac.addMethod(type,sel("choose:"),Mac.callback().raw(),c"v@:@")
+    let _ = Mac.addMethod(type,sel("applicationShouldHandleReopen:hasVisibleWindows:"),Mac.reopen().raw(),c"B@:@B")
+    let _ = Mac.addMethod(type,sel("pasteboard:item:provideDataForType:"),Mac.supplier().raw(),c"v@:@@@")
+    let _ = Mac.conform(type,Mac.protocolNamed(c"NSPasteboardItemDataProvider"))
+    Mac.register(type)
+    let target = g(type,"new")
+    set(app(),"setDelegate:",target)
+    target
+}

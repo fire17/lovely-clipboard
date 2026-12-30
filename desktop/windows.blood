@@ -1,0 +1,254 @@
+namespace desktop
+@derive(Copy)
+@repr(C) struct Message { hwnd: u64,kind: u32,pad: u32,w: u64,l: u64,time: u32,x: i32,y: i32,extra: u32 }
+extern service OS {
+    fn init() -> i32 = "SetProcessDPIAware"
+    fn create(ext: u32,@ptr cls: [u16],@ptr name: [u16],style: u32,x: i32,y: i32,w: i32,h: i32,parent: u64,menu: u64,instance: u64,param: u64) -> u64 = "CreateWindowExW"
+    fn module(s: u64) -> u64 = "GetModuleHandleW"
+    fn show(win: u64,n: i32) -> i32 = "ShowWindow"
+    fn setFocus(win: u64) -> u64 = "SetFocus"
+    fn front(win: u64) -> i32 = "SetForegroundWindow"
+    fn focus() -> u64 = "GetFocus"
+    fn register(win: u64,id: i32,mods: u32,key: u32) -> i32 = "RegisterHotKey"
+    fn changes(win: u64) -> i32 = "AddClipboardFormatListener"
+    fn open(win: u64) -> i32 = "OpenClipboard"
+    fn seq() -> u32 = "GetClipboardSequenceNumber"
+    fn hasFmt(fmt: u32) -> i32 = "IsClipboardFormatAvailable"
+    fn format(@ptr name: [u16]) -> u32 = "RegisterClipboardFormatW"
+    fn get(fmt: u32) -> u64 = "GetClipboardData"
+    fn set(fmt: u32,h: u64) -> u64 = "SetClipboardData"
+    fn clear() -> i32 = "EmptyClipboard"
+    fn close() -> i32 = "CloseClipboard"
+    fn alloc(flags: u32,n: u64) -> u64 = "GlobalAlloc"
+    fn lock(ptr: u64) -> u64 = "GlobalLock"
+    fn unlock(ptr: u64) -> i32 = "GlobalUnlock"
+    fn free(ptr: u64) -> u64 = "GlobalFree"
+    fn size(ptr: u64) -> u64 = "GlobalSize"
+    fn copyIn(dst: u64,@ptr s: [u16],n: u64) -> u64 = "memcpy"
+    fn send(win: u64,msg: u32,w: u64,l: u64) -> u64 = "SendMessageW"
+    @c_symbol("SendMessageW") fn sendAddr() -> std.ffi.CFn<fn() -> ()>
+    @indirect fn add(fp: u64,win: u64,msg: u32,w: u64,@ptr text: [u16]) -> u64
+    fn text(win: u64,@ptr mut buf: [u16],max: i32) -> i32 = "GetWindowTextW"
+    fn setText(win: u64,@ptr text: [u16]) -> i32 = "SetWindowTextW"
+    fn stock(index: i32) -> u64 = "GetStockObject"
+    fn subclass(win: u64,index: i32,value: u64) -> u64 = "SetWindowLongPtrW"
+    fn def(win: u64,msg: u32,w: u64,l: u64) -> u64 = "DefWindowProcW"
+    fn post(win: u64,msg: u32,w: u64,l: u64) -> i32 = "PostMessageW"
+    fn message(mut m: Message,win: u64,low: u32,high: u32) -> i32 = "GetMessageW"
+    fn translate(mut m: Message) -> i32 = "TranslateMessage"
+    fn dispatch(mut m: Message) -> u64 = "DispatchMessageW"
+    fn key(code: i32) -> i16 = "GetKeyState"
+    fn confirm(win: u64,@ptr text: [u16],@ptr title: [u16],style: u32) -> i32 = "MessageBoxW"
+    fn mutex(sec: u64,own: i32,@ptr key: [u16]) -> u64 = "CreateMutexW"
+    fn error() -> u32 = "GetLastError"
+    @c_symbol("lovely_winproc") fn callback() -> std.ffi.CFn<fn(u64,u32,u64,u64) -> u64>
+}
+fn wide(s: str) -> Vec<u16> { let b=std.utf16.utf8_to_utf16(s); b.push(0);b }
+fn utf(v: Vec<u16>) -> str {
+    let n:u64=0
+    while n<v.len() && v[n]!=0 { n+=1 }
+    std.utf16.utf16_to_utf8_lossy(v[0..n])
+}
+fn copyText(win: u64,s: str,stamp: u64) -> bool needs { OS } {
+    if s=="" { return false }
+    let text=wide(s)
+    let size=text.len()*2
+    let memory=OS.alloc(2,size)
+    if memory==0 { return false }
+    let addr=OS.lock(memory)
+    if addr==0 { let _=OS.free(memory);return false }
+    let _=OS.copyIn(addr,text.view_of(),size)
+    let _=OS.unlock(memory)
+    if OS.open(win)==0 { let _=OS.free(memory);return false }
+    let ok=stamp==OS.seq().to_u64() && OS.clear()!=0 && OS.set(13,memory)!=0
+    let _=OS.close()
+    if !ok { let _=OS.free(memory) }
+    ok
+}
+shareable extern service Worker {
+    fn open(win: u64) -> i32 = "OpenClipboard"
+    fn seq() -> u32 = "GetClipboardSequenceNumber"
+    fn hasFmt(fmt: u32) -> i32 = "IsClipboardFormatAvailable"
+    fn get(fmt: u32) -> u64 = "GetClipboardData"
+    fn close() -> i32 = "CloseClipboard"
+    fn lock(ptr: u64) -> u64 = "GlobalLock"
+    fn unlock(ptr: u64) -> i32 = "GlobalUnlock"
+    fn size(ptr: u64) -> u64 = "GlobalSize"
+    fn post(win: u64,msg: u32,w: u64,l: u64) -> i32 = "PostMessageW"
+    fn copyOut(@ptr mut buf: [u16],p: u64,n: u64) = "RtlMoveMemory"
+}
+fn readText(win: u64,ignored: u32) -> str needs { Worker } {
+    if Worker.hasFmt(ignored)!=0 || Worker.hasFmt(13)==0 || Worker.open(win)==0 { return "" }
+    let mem=Worker.get(13)
+    let size=Worker.size(mem)
+    let result=""
+    if size>=2 && size<=67108864 {
+        let addr=Worker.lock(mem)
+        if addr!=0 {
+            let buf=Vec.filled<u16>(size/2,0)
+            Worker.copyOut(mut buf[0..size/2],addr,(size/2)*2)
+            let _=Worker.unlock(mem)
+            result=utf(buf)
+        }
+    }
+    let _=Worker.close()
+    result
+}
+@c_fn("lovely_winproc")
+pub fn windowProc(win: u64,msg: u32,w: u64,l: u64) -> u64 {
+    provide { std.Unsafe } { provide { OS } {
+        if msg==273 {
+            let id=w & 65535
+            let code=w >> 16
+            if (id==11 && code==768) || (id==12 && code==2) || (id>=2 && id<=6 && code==0) {
+                let _=OS.post(win,0x8001,id,0)
+            }
+            return 0
+        }
+        if msg==16 { let _=OS.post(win,0x8001,9,0);return 0 }
+        if msg==0x31d { let _=OS.post(win,0x8001,8,0);return 0 }
+        OS.def(win,msg,w,l)
+    } }
+}
+fn control(parent: u64,cls: str,text: str,id: u64,x: i32,y: i32,w: i32,h: i32,style: u32) -> u64 needs { OS } {
+    let c=wide(cls)
+    let t=wide(text)
+    let v=OS.create(0,c.view_of(),t.view_of(),style,x,y,w,h,parent,id,OS.module(0),0)
+    if v!=0 { let _=OS.send(v,48,OS.stock(17),1) }
+    v
+}
+fn render(list: u64,h: History) needs { OS } {
+    let _=OS.send(list,11,0,0)
+    let _=OS.send(list,0x184,0,0)
+    for i in 0..h.hits.len() {
+        let t=wide(h.line(i))
+        let _=OS.add(OS.sendAddr().raw(),list,0x180,0,t.view_of())
+    }
+    let _=OS.send(list,0x186,h.cursor,0)
+    let _=OS.send(list,11,1,0)
+    let _=OS.send(list,0x0f,0,0)
+}
+fn run(smoke: bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Reply>) -> u8 needs { OS, Worker, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } {
+    let _=OS.init()
+    let lock=wide("Local\\LovelyClipboard")
+    let token=OS.mutex(0,1,lock.view_of())
+    if OS.error()==183 || token==0 { return 0 }
+    let h=History {}
+    let root=std.sys.Env.var_non_empty("LOCALAPPDATA") ?? ""
+    if root=="" { return 5 }
+    if smoke { h.load("${root}/LovelyClipboardTest") }
+    let win=control(0,"STATIC","LovelyClipboard",0,120,120,490,510,0x10ca0000)
+    if win==0 { return 6 }
+    let _=OS.subclass(win,-4,OS.callback().raw())
+    let search=control(win,"EDIT","",11,14,14,444,27,0x50810080)
+    let cue=wide("Type to search…")
+    let _=OS.add(OS.sendAddr().raw(),search,0x1501,1,cue.view_of())
+    let list=control(win,"LISTBOX","",12,14,51,444,343,0x50a10141)
+    let buttons=["Copy","Pin","Delete","Pause","Clear"]
+    let pause:u64=0
+    for i in 0..5 {
+        let btn=control(win,"BUTTON",buttons[i],2+i,14+(i*90).to_i32(),402,84,29,0x50010000)
+        if i==3 { pause=btn }
+    }
+    let hot=OS.register(win,1,0x4007,67)!=0
+    let _=control(win,"STATIC",if hot { "Ctrl + Alt + Shift + C to open     ·     Enter to copy     ·     Esc to hide" } else { "Enter to copy     ·     Alt + P to pin     ·     Esc to minimize" },20,16,443,440,25,0x50000000)
+    let _=OS.changes(win)
+    let ignore=wide("ExcludeClipboardContentFromMonitorProcessing")
+    let excluded=OS.format(ignore.view_of())
+    let last=OS.seq()
+    render(list,h)
+    let _=OS.setFocus(search)
+    if smoke {
+        if !h.remember("LovelyClipboard test\\n🌎") { return 7 }
+        h.manage(3)
+        render(list,h)
+        if h.selected()!="LovelyClipboard test\\n🌎" || OS.send(list,0x18b,0,0)==0 { return 8 }
+        h.manage(4)
+        return checkWorker(tx,rx,h.dir)
+    }
+    let _=tx.try_send(Request { op:0,win,value:"${root}/LovelyClipboard" })
+    let m=Message { hwnd: 0,kind: 0,pad: 0,w: 0,l: 0,time: 0,x: 0,y: 0,extra: 0 }
+    while OS.message(mut m,0,0,0)>0 {
+        let op:u64=0
+        if m.kind==0x8001 { op=m.w }
+        else if m.kind==0x312 { op=10 }
+        else if m.kind==0x100 || m.kind==0x104 {
+            let alt=OS.key(18)<0
+            if m.w==27 { op=1 }
+            else if m.w==13 { op=2 }
+            else if alt && m.w==80 { op=3 }
+            else if alt && m.w==8 { op=4 }
+            else if m.w==40 || m.w==38 {
+                let i=OS.send(list,0x188,0,0)
+                h.select(if i>=h.hits.len() { 0 } else if m.w==40 { i+1 } else if i>0 { i-1 } else { 0 })
+                let _=OS.send(list,0x186,h.cursor,0)
+                continue
+            } else if OS.key(17)<0 && m.w>=49 && m.w<=57 && m.w-49<h.hits.len() {
+                let _=OS.send(list,0x186,m.w-49,0)
+                op=2
+            }
+        }
+        if op==0 { let _=OS.translate(mut m);let _=OS.dispatch(mut m);continue }
+        if op==9 { break }
+        if op==15 {
+            if rx.try_recv() is .Ok(reply) {
+                let Reply { items,text,stamp }=move reply
+                h.absorb(move items)
+                render(list,h)
+                if text!="" && stamp==OS.seq().to_u64() && copyText(win,text,stamp) {
+                    last=OS.seq()
+                    let _=OS.show(win,if hot { 0 } else { 6 })
+                    let blank=wide("")
+                    let _=OS.setText(search,blank.view_of())
+                }
+            }
+            continue
+        }
+        if op==8 {
+            let seq=OS.seq()
+            if seq!=last && !h.paused { let _=tx.try_send(Request { op:8,win,id:excluded.to_u64(),stamp:seq.to_u64() }) }
+            last=seq
+        } else if op==10 {
+            let _=OS.show(win,9)
+            let _=OS.front(win)
+            let _=OS.setFocus(search)
+            let _=OS.send(search,177,0,std.u64.MAX)
+        } else if op==11 {
+            let buf=Vec.filled<u16>(1024,0)
+            let _=OS.text(search,mut buf[0..1024],1024)
+            h.filter(utf(buf))
+            render(list,h)
+        } else {
+            h.select(OS.send(list,0x188,0,0))
+            if op==2 || op==12 {
+                let _=tx.try_send(Request { op:2,win,id:h.selectedID(),stamp:OS.seq().to_u64() })
+                continue
+            }
+            if op==1 {
+                let _=OS.show(win,if hot { 0 } else { 6 })
+                let blank=wide("")
+                let _=OS.setText(search,blank.view_of())
+            } else if op>=3 && op<=6 {
+                if op==6 {
+                    let ask=wide("Remove all unpinned items?")
+                    let title=wide("LovelyClipboard")
+                    if OS.confirm(win,ask.view_of(),title.view_of(),0x124)!=6 { continue }
+                }
+                if op==5 { h.paused= !h.paused } else { let _=tx.try_send(Request { op,win,id:h.selectedID() }) }
+                let caption=wide(if h.paused { "Resume" } else { "Pause" })
+                let _=OS.setText(pause,caption.view_of())
+                render(list,h)
+            }
+        }
+    }
+    0
+}
+
+fn releasePages() {}
+fn notify(win: u64) needs { Worker } { let _=Worker.post(win,0x8001,15,0) }
+fn fetch(win: u64,id: u64,stamp: u64,move value: str) -> str needs { Worker } {
+    if stamp!=Worker.seq().to_u64() { return "" }
+    let data=readText(win,id.to_u32())
+    if stamp!=Worker.seq().to_u64() { return "" }
+    move data
+}

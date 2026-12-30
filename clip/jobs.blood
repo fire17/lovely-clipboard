@@ -1,0 +1,168 @@
+namespace clip
+// Queue ownership is explicit. Each worker owns a SQLite connection and a
+// drained autorelease pool per job. Only immutable records cross the boundary.
+struct Jobs {
+    writers: u64 = 0, readers: u64 = 0, images: u64 = 0
+    wdb: u64 = 0, rdb: u64 = 0, idb: u64 = 0
+    results: u64 = 0, serial: u64 = 0, inflight: u64 = 0
+}
+fn number(dict: u64,key: str) -> u64 needs { Mac } { g(val(dict,key),"unsignedLongLongValue") }
+fn Jobs.start(mut jobs: Jobs,file: str) needs { Mac } {
+    jobs.wdb=database(file)
+    jobs.rdb=database(file)
+    jobs.idb=database(file)
+    if jobs.wdb==0 || jobs.rdb==0 || jobs.idb==0 { return }
+    jobs.results=g(cls("NSMutableArray"),"new")
+    jobs.writers=Mac.queue(c"com.fire17.LovelyClipboard.capture",0)
+    jobs.readers=Mac.queue(c"com.fire17.LovelyClipboard.restore",Mac.quality(0,0x19,0))
+    jobs.images=Mac.queue(c"com.fire17.LovelyClipboard.thumbnails",Mac.quality(0,0x11,0))
+    let registry = cls("NSCache")
+    Mac.associate(registry,sel("lovelyImages"),num(jobs.images),1)
+    Mac.associate(registry,sel("lovelyImageDB"),num(jobs.idb),1)
+    Mac.associate(registry,sel("lovelyMailbox"),jobs.results,1)
+}
+fn Jobs.stop(mut jobs: Jobs) needs { Mac } {
+    for q in [jobs.writers,jobs.readers,jobs.images] {
+        if q!=0 { Mac.join(q,0,Mac.worker().raw());Mac.dispose(q) }
+    }
+    for db in [jobs.wdb,jobs.rdb,jobs.idb] { if db!=0 { let _ = Mac.close(db) } }
+    if jobs.results!=0 {
+        for k in ["lovelyImages","lovelyImageDB","lovelyMailbox"] { Mac.associate(cls("NSCache"),sel(k),0,1) }
+        Mac.drop(jobs.results)
+    }
+}
+fn mailbox() -> u64 needs { Mac } { Mac.associated(cls("NSCache"),sel("lovelyMailbox")) }
+fn enqueue(q: u64,db: u64,op: u64,j: u64) needs { Mac } {
+    add(j,"db",num(db))
+    add(j,"op",num(op))
+    Mac.submit(q,Mac.keep(j),Mac.worker().raw())
+}
+fn publish(j: u64) needs { Mac } {
+    let list = mailbox()
+    let _ = Mac.lock(list)
+    set(list,"addObject:",j)
+    let _ = Mac.unlock(list)
+    wakeMenu()
+}
+fn wakeMenu() needs { Mac } {
+    let ev = Mac.wake(fp(),cls("NSEvent"),sel("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"),15,0.0,0.0,0,0.0,0,0,0,0,0)
+    if ev!=0 { let _ = b(app(),"postEvent:atStart:",ev,0) }
+}
+fn Jobs.next(jobs: Jobs) -> u64 needs { Mac } {
+    if jobs.results==0 { return 0 }
+    let q = jobs.results
+    let _ = Mac.lock(q)
+    let first = g(q,"firstObject")
+    if first!=0 { let _ = auto(Mac.keep(first));set(q,"removeObjectAtIndex:",0) }
+    let _ = Mac.unlock(q)
+    first
+}
+fn Jobs.capture(mut jobs: Jobs,pb: u64,change: u64,source: str) needs { Mac } {
+    if jobs.inflight>=3 { return }
+    let j = obj("NSMutableDictionary")
+    add(j,"name",g(pb,"name"))
+    add(j,"change",num(change))
+    add(j,"source",ns(source))
+    jobs.inflight+=1
+    enqueue(jobs.writers,jobs.wdb,1,j)
+}
+fn Jobs.restore(mut jobs: Jobs,id: u64,strip: bool,paste: bool,change: u64) needs { Mac } {
+    jobs.serial+=1
+    let j = obj("NSMutableDictionary")
+    add(j,"id",num(id))
+    add(j,"strip",num(tr(strip)))
+    add(j,"paste",num(tr(paste)))
+    add(j,"serial",num(jobs.serial))
+    add(j,"change",num(change))
+    enqueue(jobs.readers,jobs.rdb,2,j)
+}
+fn requestImage(db: u64,id: u64,view: u64,ticket: u64) needs { Mac } {
+    let cached = a(thumbs(),"objectForKey:",num(id))
+    if cached!=0 { set(view,"setImage:",cached);return }
+    let q = g(Mac.associated(cls("NSCache"),sel("lovelyImages")),"unsignedLongLongValue")
+    if q==0 { set(view,"setImage:",thumbnail(readClip(db,id),680));return }
+    let j = obj("NSMutableDictionary")
+    add(j,"ticket",ticket)
+    add(j,"id",num(id))
+    add(j,"view",num(view))
+    enqueue(q,g(Mac.associated(cls("NSCache"),sel("lovelyImageDB")),"unsignedLongLongValue"),3,j)
+}
+@c_fn("lovely_worker")
+pub fn work(j: u64) {
+    if j==0 { return }
+    provide { std.Unsafe } { provide { Mac } {
+        let token = Mac.pool()
+        let op = number(j,"op")
+        let db = number(j,"db")
+        let id = number(j,"id")
+        if op==1 {
+            let pb = a(cls("NSPasteboard"),"pasteboardWithName:",val(j,"name"))
+            if g(pb,"changeCount")==number(j,"change") {
+                let newID = capture(db,pb,st(val(j,"source")),policy())
+                add(j,"result",num(newID))
+            }
+            publish(j)
+            reclaim(db)
+        } else if op==2 {
+            add(j,"items",readClip(db,id))
+            publish(j)
+        } else if op==3 {
+            if !has(g(val(j,"ticket"),"isCancelled"),1) {
+                let image = thumbnail(readClip(db,id),640)
+                if image!=0 {
+                    let _ = c(thumbs(),"setObject:forKey:cost:",image,num(id),524288)
+                    add(j,"image",image)
+                    publish(j)
+                }
+            }
+        } else if op==4 {
+            let _ = sql(db,"UPDATE clips SET seen=${stamp()},hits=hits+1 WHERE id=${id}")
+        } else if op==5 {
+            let _ = clear(db,number(j,"all")==1)
+            reclaim(db)
+            publish(j)
+        } else if op==6 {
+            let _ = sql(db,"DELETE FROM clips WHERE id=${id}")
+            reclaim(db)
+            publish(j)
+        } else if op==8 {
+            if !has(g(val(j,"ticket"),"isCancelled"),1) {
+                let items = readClip(db,id)
+                if number(j,"kind")==1 { add(j,"image",thumbnail(items,650)) }
+                else { add(j,"text",shorten(previewText(items),10000)) }
+                publish(j)
+            }
+        } else if op==7 {
+            let p = policy()
+            let _ = prune(db,p.count,p.budget)
+            reclaim(db)
+        }
+        Mac.drop(j)
+        Mac.pop(token)
+    } }
+}
+fn Controller.finishJobs(mut state: Controller) needs { Mac } {
+    while state.jobs.results!=0 {
+        let j = state.jobs.next()
+        if j==0 { break }
+        let op = number(j,"op")
+        if op==1 {
+            if state.jobs.inflight>0 { state.jobs.inflight-=1 }
+            if number(j,"result")!=0 { state.refresh() }
+        } else if op==2 {
+            if number(j,"serial")==state.jobs.serial && g(state.pb,"changeCount")==number(j,"change") {
+                state.restore(number(j,"id"),val(j,"items"),number(j,"strip")==1,number(j,"paste")==1)
+            }
+        } else if op==3 {
+            if state.shown && state.ui.ticket==val(j,"ticket") { set(number(j,"view"),"setImage:",val(j,"image")) }
+        } else if op==8 {
+            if state.shown && state.ui.ticket==val(j,"ticket") && state.ui.selected<state.ui.matches.len() && state.ui.preview==0 {
+                let e=state.ui.entries[state.ui.matches[state.ui.selected].index]
+                if e.id==number(j,"id") {
+                    state.ui.preview=showPreview(e,state.ui.window,number(j,"top").to_f64(),val(j,"text"),val(j,"image"))
+                    state.ui.fast=true
+                }
+            }
+        } else if op==5 || op==6 { state.refresh() }
+    }
+}

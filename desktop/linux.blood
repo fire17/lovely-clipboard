@@ -1,0 +1,271 @@
+namespace desktop
+
+// Load the system copy of GTK 3. All notifications, search input and clipboard
+// replies run on the GTK event loop. No interval polling or subprocesses.
+extern service OS {
+    fn open(name: std.ffi.CStr,mode: i32) -> u64 = "dlopen"
+    fn find(lib: u64,@ptr name: [u8]) -> u64 = "dlsym"
+    fn word(mut dst: u64,src: u64,len: u64) -> u64 = "memcpy"
+    @indirect fn intern(fp: u64,@ptr name: [u8],flag: u32) -> u64
+    fn eventfd(initial: u32,flags: i32) -> i32 = "eventfd"
+    fn consume(fd: i32,mut value: u64) -> i32 = "eventfd_read"
+    fn mask(value: u32) -> u32 = "umask"
+    @indirect fn send(fp: u64,a: u64,b: u64,c: u64,d: u64,e: u64,f: u64) -> u64
+    @indirect fn str1(fp: u64,@ptr s: [u8]) -> u64
+    @indirect fn str2(fp: u64,v: u64,@ptr s: [u8],n: u64) -> u64
+    @indirect fn text(fp: u64,v: u64) -> std.ffi.CStr
+    @indirect fn objectString(fp: u64,v: u64,@ptr name: [u8]) -> std.ffi.CStr
+    @indirect fn getKey(fp: u64,event: u64,mut value: u32) -> i32
+    @indirect fn connect(fp: u64,obj: u64,@ptr sig: [u8],fnptr: u64,tag: u64,cleanup: u64,flags: u32) -> u64
+    @c_symbol("lovely_gtk_notify") fn idle() -> std.ffi.CFn<fn(i32,u32,u64) -> i32>
+    @c_symbol("lovely_gtk_click") fn click() -> std.ffi.CFn<fn(u64,u64) -> ()>
+    @c_symbol("lovely_gtk_event") fn event() -> std.ffi.CFn<fn(u64,u64,u64) -> i32>
+    @c_symbol("lovely_gtk_text") fn receive() -> std.ffi.CFn<fn(u64,u64,u64) -> ()>
+    @c_symbol("lovely_gtk_target") fn types() -> std.ffi.CFn<fn(u64,u64,i32,u64) -> ()>
+}
+fn addr(s: str) -> u64 needs { OS } { OS.find(0,"${s}\0") }
+fn call(s: str,a: u64,b: u64,c: u64) -> u64 needs { OS } { OS.send(addr(s),a,b,c,0,0,0) }
+fn perform(s: str,a: u64,b: u64) needs { OS } { let _ = call(s,a,b,0) }
+fn create(s: str,t: str) -> u64 needs { OS } { OS.str1(addr(s),"${t}\0") }
+fn put(s: str,obj: u64,t: str) needs { OS } { let _=OS.str2(addr(s),obj,"${t}\0",t.len()) }
+fn string(s: str,o: u64) -> str needs { OS } { OS.text(addr(s),o).to_str() ?? "" }
+fn on(v: u64,s: str,f: u64,tag: u64) needs { OS } {
+    let _=OS.connect(addr("g_signal_connect_data"),v,"${s}\0",f,tag,0,0)
+}
+fn board() -> u64 needs { OS } { call("gtk_clipboard_get",69,0,0) }
+fn save(k: str,v: u64) needs { OS } { let _=OS.str2(addr("g_object_set_data"),board(),"${k}\0",v) }
+fn read(k: str) -> u64 needs { OS } { OS.str2(addr("g_object_get_data"),board(),"${k}\0",0) }
+fn send(op: u64) needs { OS } { save("lovely-action",op) }
+@c_fn("lovely_gtk_click")
+pub fn click(widget: u64,op: u64) {
+    provide { std.Unsafe } { provide { OS } { send(op) } }
+}
+@c_fn("lovely_gtk_text")
+pub fn received(pb: u64,text: u64,tag: u64) {
+    provide { std.Unsafe } { provide { OS } {
+        if text!=0 && read("paused")==0 && tag==read("epoch") && call("strlen",text,0,0)<=134217728 {
+            let old=read("copy")
+            if old!=0 { perform("g_free",old,0) }
+            save("copy",call("g_strdup",text,0,0))
+        }
+    } }
+}
+@c_fn("lovely_gtk_target")
+pub fn offered(pb: u64,targets: u64,n: i32,tag: u64) {
+    provide { std.Unsafe } { provide { OS } {
+        if n<=0 || read("paused")!=0 || tag!=read("epoch") { return }
+        if n>4096 || call("gtk_targets_include_text",targets,n.to_u64(),0)==0 { return }
+        for name in ["x-kde-passwordManagerHint","application/x-keepassxc","application/x-kde-passwordManagerHint","org.nspasteboard.ConcealedType","org.nspasteboard.TransientType"] {
+            let atom=OS.intern(addr("gdk_atom_intern"),"${name}\0",0)
+            for i in 0..n.to_u64() {
+                let current: u64=0
+                let _=OS.word(mut current,targets+i*8,8)
+                if current==atom { return }
+            }
+        }
+        let _=call("gtk_clipboard_request_text",pb,OS.receive().raw(),tag)
+    } }
+}
+@c_fn("lovely_gtk_event")
+pub fn event(widget: u64,evt: u64,op: u64) -> i32 {
+    provide { std.Unsafe } { provide { OS } {
+        if op==8 {
+            let epoch=read("epoch")+1
+            save("epoch",epoch)
+            let owner=read("localOwner")
+            if read("restoring")!=0 || (owner!=0 && call("gdk_selection_owner_get",69,0,0)==owner) { return 0 }
+            if read("paused")==0 { let _=call("gtk_clipboard_request_targets",widget,OS.types().raw(),epoch) }
+            return 0
+        }
+        if op==2 {
+            save("clicked",call("gtk_list_box_row_get_index",evt,0,0)+1)
+            send(2)
+            return 0
+        }
+        let key:u32=0
+        let flags:u32=0
+        let _=OS.getKey(addr("gdk_event_get_keyval"),evt,mut key)
+        let _=OS.getKey(addr("gdk_event_get_state"),evt,mut flags)
+        let alt=flags&8!=0
+        if key==65307 { send(1) }
+        else if key==65293 || key==65421 { send(2) }
+        else if alt && (key==112 || key==80) { send(3) }
+        else if alt && key==65288 { send(4) }
+        else if key==65362 { send(13) }
+        else if key==65364 { send(14) }
+        else if key>=49 && key<=57 && flags&4!=0 { save("clicked",key.to_u64()-48);send(2) }
+        else { return 0 }
+        1
+    } }
+}
+fn append(box: u64,widget: u64,expand: u64) needs { OS } { let _=OS.send(addr("gtk_box_pack_start"),box,widget,expand,expand,0,0) }
+fn button(parent: u64,title: str,op: u64) -> u64 needs { OS } {
+    let widget=create("gtk_button_new_with_label",title)
+    on(widget,"clicked",OS.click().raw(),op)
+    append(parent,widget,1)
+    widget
+}
+fn render(list: u64,h: History) needs { OS } {
+    let extra=call("gtk_list_box_get_row_at_index",list,h.hits.len(),0)
+    while extra!=0 {
+        perform("gtk_widget_destroy",extra,0)
+        extra=call("gtk_list_box_get_row_at_index",list,h.hits.len(),0)
+    }
+    for i in 0..h.hits.len() {
+        let existing=call("gtk_list_box_get_row_at_index",list,i,0)
+        if existing!=0 {
+            put("gtk_label_set_text",call("gtk_bin_get_child",existing,0,0),h.line(i))
+            continue
+        }
+        let text=create("gtk_label_new",h.line(i))
+        perform("gtk_label_set_ellipsize",text,2)
+        perform("gtk_widget_set_halign",text,1)
+        perform("gtk_widget_set_margin_top",text,6)
+        perform("gtk_widget_set_margin_bottom",text,6)
+        perform("gtk_container_add",list,text)
+    }
+    perform("gtk_widget_show_all",list,0)
+    if h.hits.len()>0 { perform("gtk_list_box_select_row",list,call("gtk_list_box_get_row_at_index",list,h.cursor,0)) }
+}
+fn run(smoke: bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Reply>) -> u8 needs { OS, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } {
+    let _=OS.mask(63)
+    let home=std.sys.Env.var_non_empty("HOME") ?? ""
+    if home=="" { return 5 }
+    let h=History {}
+    if smoke {
+        h.load("${home}/.lovelyclipboard-test")
+        if !h.remember("Hello 🌎") { return 21 }
+        h.manage(3)
+        if h.selected()!="Hello 🌎" { return 22 }
+        h.manage(4)
+        return checkWorker(tx,rx,h.dir)
+    }
+    if OS.open(c"libgtk-3.so.0",258)==0 || call("gtk_init_check",0,0,0)==0 {
+        std.sys.Stdio.eprintln("LovelyClipboard needs GTK 3 and an active graphical desktop.")
+        return 1
+    }
+    let app=OS.intern(addr("gtk_application_new"),"com.fire17.LovelyClipboard\0",0)
+    if app!=0 {
+        let registered=call("g_application_register",app,0,0)
+        if registered!=0 && call("g_application_get_is_remote",app,0,0)!=0 { perform("g_application_activate",app,0);return 0 }
+        on(app,"activate",OS.click().raw(),10)
+    }
+    let base=std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "${home}/.local/share"
+    let fd=OS.eventfd(0,0x80801)
+    if fd<0 { return 14 }
+    let _=OS.send(addr("g_unix_fd_add"),fd.to_u64(),1,OS.idle().raw(),0,0,0)
+    let _=tx.try_send(Request { op:0,win:fd.to_u64(),value:"${base}/LovelyClipboard" })
+    let win=call("gtk_window_new",0,0,0)
+    put("gtk_window_set_title",win,"LovelyClipboard")
+    put("gtk_window_set_icon_name",win,"edit-paste")
+    let _=call("gtk_window_set_default_size",win,460,480)
+    let main=call("gtk_box_new",1,8,0)
+    perform("gtk_container_set_border_width",main,12)
+    perform("gtk_container_add",win,main)
+    let search=call("gtk_search_entry_new",0,0,0)
+    put("gtk_entry_set_placeholder_text",search,"Type to search…")
+    append(main,search,0)
+    let scroll=call("gtk_scrolled_window_new",0,0,0)
+    let list=call("gtk_list_box_new",0,0,0)
+    perform("gtk_container_add",scroll,list)
+    append(main,scroll,1)
+    let actions=call("gtk_box_new",0,5,0)
+    append(main,actions,0)
+    let _=button(actions,"Copy",2)
+    let _=button(actions,"Pin",3)
+    let _=button(actions,"Delete",4)
+    let pause=button(actions,"Pause",5)
+    let clear=button(actions,"Clear",6)
+    let help=create("gtk_label_new","Enter to copy    ·    Alt+P to pin    ·    Esc to minimize")
+    append(main,help,0)
+    on(win,"destroy",OS.click().raw(),9)
+    on(win,"key-press-event",OS.event().raw(),7)
+    on(search,"changed",OS.click().raw(),11)
+    on(list,"row-activated",OS.event().raw(),2)
+    on(board(),"owner-change",OS.event().raw(),8)
+    render(list,h)
+    perform("gtk_widget_show_all",win,0)
+    perform("gtk_widget_grab_focus",search,0)
+    let confirm=false
+    loop {
+        let _=call("gtk_main_iteration_do",if read("lovely-action")!=0 || read("copy")!=0 { 0 } else { 1 },0,0)
+        if read("release")!=0 {
+            save("release",0)
+            let _=tx.try_send(Request { op:10,win:fd.to_u64() })
+        }
+        let op=read("lovely-action")
+        if op!=0 { send(0) }
+        if op==9 { break }
+        let data=read("copy")
+        if data!=0 {
+            let copy=OS.objectString(addr("g_object_get_data"),board(),"copy\0")
+            let s=copy.to_str() ?? ""
+            save("copy",0)
+            perform("g_free",data,0)
+            if s.len()>1048576 { save("release",1) }
+            if !h.paused { let _=tx.try_send(Request { op:8,win:fd.to_u64(),value:move s }) }
+        }
+        if rx.try_recv() is .Ok(reply) {
+            let Reply { items,text,stamp }=move reply
+            h.absorb(move items)
+            render(list,h)
+            if text!="" && stamp==read("epoch") {
+                save("restoring",1)
+                let _=OS.str2(addr("gtk_clipboard_set_text"),board(),text,text.len())
+                save("localOwner",call("gdk_selection_owner_get",69,0,0))
+                save("restoring",0)
+                perform("gtk_clipboard_set_can_store",board(),0)
+                if text.len()>1048576 { save("release",1) }
+                put("gtk_entry_set_text",search,"")
+                perform("gtk_window_iconify",win,0)
+            }
+        }
+        if op==0 { continue }
+        if op!=6 && confirm { confirm=false;put("gtk_button_set_label",clear,"Clear") }
+        let clicked=read("clicked")
+        if clicked!=0 {
+            save("clicked",0)
+            if clicked>h.hits.len() { continue }
+            h.select(clicked-1)
+        } else {
+            let selected=call("gtk_list_box_get_selected_row",list,0,0)
+            if selected!=0 { h.select(call("gtk_list_box_row_get_index",selected,0,0)) }
+        }
+        if op==1 { perform("gtk_window_iconify",win,0) }
+        else if op==10 { perform("gtk_window_present",win,0);perform("gtk_widget_grab_focus",search,0) }
+        else if op==11 { h.filter(string("gtk_entry_get_text",search));render(list,h) }
+        else if op==13 || op==14 {
+            if h.hits.len()==0 { continue }
+            if op==13 && h.cursor>0 { h.cursor-=1 }
+            if op==14 { h.select(h.cursor+1) }
+            let row=call("gtk_list_box_get_row_at_index",list,h.cursor,0)
+            perform("gtk_list_box_select_row",list,row)
+            perform("gtk_widget_grab_focus",row,0)
+        } else if op==2 {
+            let _=tx.try_send(Request { op:2,win:fd.to_u64(),id:h.selectedID(),stamp:read("epoch") })
+        } else if op>=3 && op<=6 {
+            if op==6 && !confirm { confirm=true;put("gtk_button_set_label",clear,"Confirm clear"); continue }
+            if op==5 { h.paused= !h.paused } else { let _=tx.try_send(Request { op,win:fd.to_u64(),id:h.selectedID() }) }
+            save("paused",if h.paused { 1 } else { 0 })
+            put("gtk_button_set_label",pause,if h.paused { "Resume" } else { "Pause" })
+            confirm=false
+            put("gtk_button_set_label",clear,"Clear")
+            render(list,h)
+        }
+    }
+    0
+}
+
+fn releasePages() needs { Worker } { let _=Worker.trim(65536) }
+shareable extern service Worker { fn trim(keep: u64) -> i32 = "malloc_trim"
+    fn signal(fd: i32,value: u64) -> i32 = "eventfd_write" }
+@c_fn("lovely_gtk_notify")
+pub fn idle(fd: i32,flags: u32,data: u64) -> i32 {
+    provide { std.Unsafe } { provide { OS } {
+        let n:u64=0
+        let _=OS.consume(fd,mut n)
+        1
+    } }
+}
+fn notify(win: u64) needs { Worker } { let _=Worker.signal(win.to_i32(),1) }
+fn fetch(win: u64,id: u64,stamp: u64,move value: str) -> str { move value }

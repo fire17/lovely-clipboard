@@ -1,0 +1,156 @@
+namespace clip
+const CMD: u64 = 1048576
+const OPT: u64 = 524288
+const CTRL: u64 = 262144
+const SHIFT: u64 = 131072
+const NONE: u64 = 10000000
+
+fn fit(view: u64,rect: Rect) needs { Mac } { let _ = Mac.rect(fp(),view,sel("setFrame:"),rect.x,rect.y,rect.w,rect.h) }
+fn resize(window: u64,rect: Rect) needs { Mac } { Mac.resize(fp(),window,sel("setFrame:display:"),rect.x,rect.y,rect.w,rect.h,1) }
+fn sub(parent: u64,v: u64,rect: Rect) -> u64 needs { Mac } {
+    fit(v,rect)
+    set(parent,"addSubview:",v)
+    v
+}
+fn view(parent: u64,t: str,rect: Rect) -> u64 needs { Mac } { sub(parent,obj(t),rect) }
+fn erase(view: u64) needs { Mac } { set(view,"setSubviews:",g(cls("NSArray"),"array")) }
+fn color(name: str) -> u64 needs { Mac } { g(cls("NSColor"),name) }
+fn alpha(col: u64,v: f64) -> u64 needs { Mac } { real(col,"colorWithAlphaComponent:",v) }
+fn font(size: f64,bold: bool) -> u64 needs { Mac } { real(cls("NSFont"),if bold { "boldSystemFontOfSize:" } else { "systemFontOfSize:" },size) }
+fn label(parent: u64,s: str,rect: Rect,size: f64,col: u64) -> u64 needs { Mac } {
+    let v = a(cls("NSTextField"),"labelWithString:",ns(s))
+    set(v,"setFont:",font(size,false))
+    set(v,"setTextColor:",col)
+    set(v,"setMaximumNumberOfLines:",1)
+    set(v,"setLineBreakMode:",5)
+    set(g(v,"cell"),"setUsesSingleLineMode:",1)
+    sub(parent,v,rect)
+}
+fn symbol(name: str,desc: str) -> u64 needs { Mac } { b(cls("NSImage"),"imageWithSystemSymbolName:accessibilityDescription:",ns(name),ns(desc)) }
+fn icon(parent: u64,image: u64,rect: Rect) -> u64 needs { Mac } {
+    let v = view(parent,"NSImageView",rect)
+    set(v,"setImageScaling:",3)
+    set(v,"setImage:",image)
+    v
+}
+fn paint(view: u64,col: u64) needs { Mac } { set(g(view,"layer"),"setBackgroundColor:",g(col,"CGColor")) }
+fn round(view: u64,radius: f64) needs { Mac } {
+    set(view,"setWantsLayer:",1)
+    let _ = real(g(view,"layer"),"setCornerRadius:",radius)
+    set(g(view,"layer"),"setMasksToBounds:",1)
+}
+fn box(parent: u64,rect: Rect,col: u64,radius: f64) -> u64 needs { Mac } {
+    let v = view(parent,"NSView",rect)
+    round(v,radius)
+    paint(v,col)
+    v
+}
+fn line(parent: u64,x: f64,y: f64,w: f64) needs { Mac } {
+    let _ = box(parent,r(x,y,w,1.0),color("separatorColor"),0.0)
+}
+fn monitor(point: Point) -> Rect needs { Mac } {
+    let screens = g(cls("NSScreen"),"screens")
+    let screen = g(cls("NSScreen"),"mainScreen")
+    for i in 0..g(screens,"count") {
+        let f = frame(at(screens,i))
+        if point.x>=f.x && point.y>=f.y && point.x<f.x+f.w && point.y<f.y+f.h { screen = at(screens,i);break }
+    }
+    Mac.frame(fp(),screen,sel("visibleFrame"))
+}
+fn panel(preview: bool) -> u64 needs { Mac } {
+    let mask = if preview { 128u64 } else { 32907u64 }
+    let win = Mac.window(fp(),alloc("NSPanel"),sel("initWithContentRect:styleMask:backing:defer:"),0.0,0.0,450.0,300.0,mask,2,0)
+    set(win,"setReleasedWhenClosed:",0)
+    set(win,"setAnimationBehavior:",2)
+    set(win,"setFloatingPanel:",1)
+    set(win,"setLevel:",if preview { 26 } else { 25 })
+    set(win,"setCollectionBehavior:",0x112)
+    set(win,"setHidesOnDeactivate:",0)
+    set(win,"setOpaque:",0)
+    set(win,"setBackgroundColor:",color("clearColor"))
+    set(win,"setHasShadow:",1)
+    if !preview {
+        set(win,"setTitleVisibility:",1)
+        set(win,"setTitlebarAppearsTransparent:",1)
+        set(win,"setMovableByWindowBackground:",1)
+        set(win,"setAcceptsMouseMovedEvents:",1)
+        put(win,"setTitle:","LovelyClipboard")
+        for j in 0..3 { set(a(win,"standardWindowButton:",j),"setHidden:",1) }
+    } else { set(win,"setIgnoresMouseEvents:",1) }
+    let effect = obj("NSVisualEffectView")
+    set(effect,"setMaterial:",6)
+    set(effect,"setBlendingMode:",0)
+    set(effect,"setState:",1)
+    round(effect,10.0)
+    set(win,"setContentView:",effect)
+    win
+}
+fn target(v: u64,tag: u64) needs { Mac } {
+    set(v,"setTag:",tag)
+    set(v,"setTarget:",g(app(),"delegate"))
+    set(v,"setAction:",sel("choose:"))
+}
+fn alert(title: str,detail: str,button: str,cancel: str) -> bool needs { Mac } {
+    let dialog = obj("NSAlert")
+    put(dialog,"setMessageText:",title)
+    put(dialog,"setInformativeText:",detail)
+    put(dialog,"addButtonWithTitle:",button)
+    if cancel!="" { put(dialog,"addButtonWithTitle:",cancel) }
+    set(app(),"activateIgnoringOtherApps:",1)
+    g(dialog,"runModal")==1000
+}
+fn setupMenu() needs { Mac } {
+    let menu = obj("NSMenu")
+    let root = obj("NSMenuItem")
+    let edit = obj("NSMenu")
+    put(edit,"setTitle:","Edit")
+    set(root,"setSubmenu:",edit)
+    set(menu,"addItem:",root)
+    let titles = ["Undo","Cut","Copy","Paste","Select All"]
+    let actions = ["undo:","cut:","copy:","paste:","selectAll:"]
+    let keys = ["z","x","c","v","a"]
+    for i in 0..titles.len() { let _ = c(edit,"addItemWithTitle:action:keyEquivalent:",ns(titles[i]),sel(actions[i]),ns(keys[i])) }
+    set(app(),"setMainMenu:",menu)
+}
+fn appIcon(source: str) -> u64 needs { Mac } {
+    let icons = cache("lovelySources",1048576,24)
+    let key = ns(source)
+    let prior = a(icons,"objectForKey:",key)
+    if prior!=0 { return prior }
+    let url = a(workspace(),"URLForApplicationWithBundleIdentifier:",key)
+    let image = if url==0 { symbol("doc","Source") } else { a(workspace(),"iconForFile:",g(url,"path")) }
+    if image!=0 { let _ = c(icons,"setObject:forKey:cost:",image,key,16384) }
+    image
+}
+fn calendar(t: u64) -> str needs { Mac } {
+    let date = real(cls("NSDate"),"dateWithTimeIntervalSince1970:",t.to_f64()/1000000.0)
+    st(c(cls("NSDateFormatter"),"localizedStringFromDate:dateStyle:timeStyle:",date,2,1))
+}
+fn showPreview(e: Entry,main: u64,top: f64,text: u64,img: u64) -> u64 needs { Mac } {
+    let anchor = frame(main)
+    let screen = Mac.frame(fp(),g(main,"screen"),sel("visibleFrame"))
+    let win = panel(true)
+    let x = if anchor.x+anchor.w+349.0>screen.x+screen.w { anchor.x-348.0 } else { anchor.x+anchor.w+8.0 }
+    let title = st(text)
+    let height = if e.kind==1 { 326.0 } else if title.len()>200 || title.contains("\n") { 295.0 } else if title.len()>50 { 217.0 } else { 179.0 }
+    let y = clamp(anchor.y+anchor.h-top-height/2.0,screen.y,screen.y+screen.h-height)
+    resize(win,r(clamp(x,screen.x,screen.x+screen.w-340.0),y,340.0,height))
+    let parent = g(win,"contentView")
+    if e.kind==1 { let _ = icon(parent,img,r(16.0,144.0,308.0,height-160.0)) }
+    else {
+        let v = a(cls("NSTextField"),"wrappingLabelWithString:",ns(title))
+        set(v,"setFont:",font(13.0,false))
+        let _ = sub(parent,v,r(14.0,142.0,312.0,height-157.0))
+    }
+    line(parent,16.0,131.0,308.0)
+    let url = a(workspace(),"URLForApplicationWithBundleIdentifier:",ns(e.source))
+    let src = if url!=0 { st(g(g(url,"URLByDeletingPathExtension"),"lastPathComponent")) } else { e.source.clone() }
+    let rows = ["Application    ${src}","First copy time    ${calendar(e.first)}","Last copy time    ${calendar(e.last)}","Number of copies    ${e.count}"]
+    for i in 0..4 {
+        let _ = label(parent,rows[i],r(14.0,105.0-16.0*i.to_f64(),310.0,16.0),11.0,color("labelColor"))
+    }
+    let _ = label(parent,"Press ⌥P to pin or unpin.",r(14.0,29.0,310.0,16.0),11.0,color("secondaryLabelColor"))
+    let _ = label(parent,"Press ⌥⌫ to delete.",r(14.0,13.0,310.0,16.0),11.0,color("secondaryLabelColor"))
+    call(win,"orderFrontRegardless")
+    win
+}

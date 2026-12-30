@@ -1,0 +1,266 @@
+namespace clip
+fn tests() -> u8 needs { Mac, std.sys.Stdio } {
+    let temp = "${st(Mac.tmp())}LovelyClipboard-${st(g(g(cls("NSUUID"),"UUID"),"UUIDString"))}"
+    let manager = g(cls("NSFileManager"),"defaultManager")
+    assert has(d(manager,"createDirectoryAtPath:withIntermediateDirectories:attributes:error:",ns(temp),1,0,0),1)
+    let db = database("${temp}/test.sqlite")
+    assert db!=0
+    let pb = g(cls("NSPasteboard"),"pasteboardWithUniqueName")
+    let p = Policy {}
+    assert writeItems(pb,plain("hello 🌍"),false,false)
+    let id = capture(db,pb,"org.test",p)
+    assert id!=0
+    assert capture(db,pb,"org.test",p)==id
+    let rows = list(db,0,false)
+    assert rows.len()==1 && rows[0].count==2 && rows[0].title=="hello 🌍"
+    assert writeItems(pb,readClip(db,id),false,true)
+    assert st(a(pb,"stringForType:",ns(TEXT)))=="hello 🌍"
+    assert capture(db,pb,"org.test",p)==0
+    assert writeItems(pb,plain("secret"),false,false)
+    let _ = b(pb,"setString:forType:",ns(""),ns("org.nspasteboard.ConcealedType"))
+    assert capture(db,pb,"org.test",p)==0
+    assert writeItems(pb,plain("customer-937"),false,false)
+    p.patterns="customer-[0-9]+"
+    assert capture(db,pb,"org.test",p)==0
+    p.patterns=""
+    p.apps="org.test"
+    assert capture(db,pb,"org.test",p)==0
+    p.apps=""
+    let rich=plain("Formatted")
+    add(at(rich,0),RTF,dataFor("{\\rtf1 Formatted}"))
+    assert writeItems(pb,rich,false,false)
+    let richID=capture(db,pb,"org.test",p)
+    assert richID!=0 && writeItems(pb,readClip(db,richID),false,true)
+    assert contains(g(pb,"types"),RTF)
+    assert writeItems(pb,readClip(db,richID),true,true)
+    assert !contains(g(pb,"types"),RTF)
+    let files=obj("NSMutableArray")
+    for path in ["file:///tmp/a.pdf","file:///tmp/b.pdf"] {
+        let m=obj("NSMutableDictionary")
+        add(m,FILE,dataFor(path))
+        set(files,"addObject:",m)
+    }
+    assert writeItems(pb,files,false,false)
+    let filesID=capture(db,pb,"org.test",p)
+    assert filesID!=0 && writeItems(pb,readClip(db,filesID),false,true)
+    assert g(g(pb,"pasteboardItems"),"count")==2
+    let picture=obj("NSMutableDictionary")
+    let image = a(cls("NSImage"),"imageNamed:",ns("NSFolder"))
+    let pixels = g(image,"TIFFRepresentation")
+    assert pixels!=0
+    add(picture,TIFF,pixels)
+    let pics=a(cls("NSArray"),"arrayWithObject:",picture)
+    assert thumbnail(pics,64)!=0
+    assert writeItems(pb,pics,false,false)
+    let picID=capture(db,pb,"org.test",p)
+    std.sys.Stdio.eprintln("TIFF input bytes ${g(pixels,"length")}, stored id ${picID} stored bytes ${weight(readClip(db,picID))} types ${st(g(g(pb,"types"),"description"))}")
+    assert picID!=0 && thumbnail(readClip(db,picID),64)!=0
+    assert capture(db,pb,"org.test",p)==picID
+    assert scalar(db,"SELECT count(*) FROM garbage")==0
+    let all=list(db,0,false)
+    assert filter(all,"Formatted",0).len()==1
+    assert filter(all,"frmt",1).len()==1
+    assert filter(all,"^For.*ed$",2).len()==1
+    assert filter(all,"helo",3).len()==1
+    assert toggle(db,id)
+    assert clear(db,false)
+    assert scalar(db,"SELECT count(*) FROM clips")==1
+    assert clear(db,true)
+    assert scalar(db,"SELECT count(*) FROM bodies")==0
+    reclaim(db)
+    assert scalar(db,"SELECT total FROM tally")==0
+    call(pb,"releaseGlobally")
+    let _ = Mac.close(db)
+    let _ = b(manager,"removeItemAtPath:error:",ns(temp),0)
+    std.sys.Stdio.eprintln("PASS private pasteboard, ignore rules, Unicode, rich/plain text, file groups, TIFF thumbnails, exact, fuzzy, regex, mixed, deduplication, pins and clear")
+    0
+}
+fn demo(db: u64) needs { Mac } {
+    for t in ["Boarding passes.pdf","San Francisco, CA","rgba(33, 102, 221, 0.95)","⌘⇧C","Notes from the workshop\n1. Collect feedback\n2. Share the draft","https://maccy.app/","Lunch at 12:30?","שלום עולם","Palette\t#3F83EE","Return a selected item to the active app","LovelyClipboard"] {
+        let _ = record(db,plain(t),t,"com.apple.TextEdit",0,999,67108864)
+    }
+    let _ = toggle(db,11)
+    let _ = toggle(db,10)
+}
+fn smoke(mut state: Controller) needs { Mac,std.sys.Stdio } {
+    assert state.bar!=0
+    let ev: u64=0
+    assert Mac.makeEvent(0,0x6b657962,5,0.0,0,mut ev)==0
+    assert Mac.dispatchEvent(ev,Mac.target())==0
+    Mac.freeEvent(ev)
+    assert g(Mac.associated(app(),sel("lovelyclipboardEvent")),"unsignedLongLongValue")==2
+    state.pump()
+    assert state.shown && state.ui.matches.len()==11
+    assert state.ui.selected==2
+    assert state.key(125,0,"")
+    assert state.ui.selected==3
+    assert state.key(35,OPT,"p")
+    assert state.ui.entries[state.ui.matches[state.ui.selected].index].pin!=""
+    assert state.key(35,OPT,"p")
+    assert state.key(51,OPT,"")
+    assert state.ui.matches.len()==10
+    put(state.ui.search,"setStringValue:","workshop")
+    state.ui.query=st(g(state.ui.search,"stringValue"))
+    state.ui.filterRows(0)
+    state.ui.layout(state.db,state.bar,true)
+    assert state.ui.matches.len()==1
+    state.ui.due=0.0
+    state.ui.updatePreview(state.db)
+    assert state.ui.preview!=0
+    assert state.key(36,0,"")
+    assert !state.shown && st(a(state.pb,"stringForType:",ns(TEXT))).contains("workshop")
+    state.prefs.show(state.db)
+    for page in 0..6 { state.prefs.page=page;state.prefs.render(state.db);call(state.prefs.win,"display") }
+    set(state.prefs.win,"orderOut:",0)
+    std.sys.Stdio.eprintln("PASS AppKit menu, keyboard navigation, pin, delete, filter, preview, restore, six preference panes")
+}
+@derive(Copy)
+@repr(C) struct Usage { words: [u64; 128] }
+fn footprint() -> u64 needs { Mac } {
+    let usage = Usage { words: [0u64;128] }
+    let _ = Mac.usage(Mac.pid(),4,mut usage)
+    usage.words[9]
+}
+fn bench() -> u8 needs { Mac,std.sys.Stdio } {
+    let dir = "${st(Mac.tmp())}LovelyClipboard-${st(g(g(cls("NSUUID"),"UUID"),"UUIDString"))}"
+    let fm = g(cls("NSFileManager"),"defaultManager")
+    assert has(d(fm,"createDirectoryAtPath:withIntermediateDirectories:attributes:error:",ns(dir),1,0,0),1)
+    let path = "${dir}/QA.sqlite"
+    let db = database(path)
+    let pb = g(cls("NSPasteboard"),"pasteboardWithUniqueName")
+    let jobs = Jobs {}
+    jobs.start(path)
+    assert jobs.writers!=0
+    assert writeItems(pb,plain("Private capture"),false,false)
+    jobs.capture(pb,g(pb,"changeCount"),"org.test")
+    Mac.join(jobs.writers,0,Mac.worker().raw())
+    let result = jobs.next()
+    let ident = number(result,"result")
+    std.sys.Stdio.eprintln("async capture ${ident} footprint ${footprint()}")
+    assert ident!=0
+    jobs.restore(ident,false,false,g(pb,"changeCount"))
+    Mac.join(jobs.readers,0,Mac.worker().raw())
+    assert st(displayText(val(jobs.next(),"items")))=="Private capture"
+    let start = Mac.tick()
+    for i in 0..999 {
+        let p = Mac.pool()
+        let txt = "Item ${i} · 研修 · Lorem ipsum dolor sit amet · שפה"
+        let id = record(db,plain(txt),txt,"com.apple.TextEdit",0,999,268435456)
+        assert id!=0
+        Mac.pop(p)
+    }
+    let begin = Mac.tick()
+    let entries = list(db,0,false)
+    let loaded = Mac.tick()
+    assert entries.len()==999
+    let matches = filter(entries,"item 99",0)
+    let elapsed = Mac.tick()-loaded
+    assert matches.len()==10
+    std.sys.Stdio.eprintln("999 inserts ${(begin-start)*1000.0} ms, metadata ${(loaded-begin)*1000.0} ms, exact search ${elapsed*1000.0} ms, footprint ${footprint()}")
+    let big = Mac.pool()
+    let source = a(cls("NSMutableData"),"dataWithLength:",67108864)
+    let _ = b(source,"resetBytesInRange:",0,32)
+    let dict = obj("NSMutableDictionary")
+    add(dict,"public.png",source)
+    let records = a(cls("NSArray"),"arrayWithObject:",dict)
+    let startBig = Mac.tick()
+    let bigID = record(db,records,"Synthetic 64 MiB","test",1,999,268435456)
+    let written = Mac.tick()
+    assert bigID!=0
+    Mac.pop(big)
+    invalidate()
+    let read = Mac.tick()
+    let mapped = readClip(db,bigID)
+    let finish = Mac.tick()
+    assert weight(mapped)==67108864
+    let ctrl=Controller { db,pb,testing:true }
+    ctrl.jobs=move jobs
+    ctrl.jobs.restore(bigID,false,false,g(pb,"changeCount"))
+    assert writeItems(pb,plain("newer copy"),false,false)
+    Mac.join(ctrl.jobs.readers,0,Mac.worker().raw())
+    ctrl.finishJobs()
+    assert st(a(pb,"stringForType:",ns(TEXT)))=="newer copy"
+    let t = Mac.tick()
+    assert writeItems(pb,mapped,false,true)
+    std.sys.Stdio.eprintln("64 MiB store ${(written-startBig)*1000.0} ms, cold mapping ${(finish-read)*1000.0} ms, lazy offer ${(Mac.tick()-t)*1000.0} ms, footprint ${footprint()}")
+    let demand = Mac.tick()
+    let check = a(pb,"dataForType:",ns(PNG))
+    assert g(check,"length")==67108864
+    std.sys.Stdio.eprintln("64 MiB private pasteboard request ${(Mac.tick()-demand)*1000.0} ms, footprint ${footprint()}")
+    assert Mac.equal(g(check,"bytes"),g(val(at(mapped,0),PNG),"bytes"),67108864)==0
+    assert clear(db,true)
+    reclaim(db)
+    assert g(b(fm,"contentsOfDirectoryAtPath:error:",ns(dir),0),"count")<=3
+    ctrl.jobs.stop()
+    call(pb,"releaseGlobally")
+    let _ = Mac.close(db)
+    let _ = b(fm,"removeItemAtPath:error:",ns(dir),0)
+    std.sys.Stdio.eprintln("PASS async capture + restore, stale restore rejection, lazy provider and cleanup")
+    0
+}
+
+fn stress() -> u8 needs { Mac,std.sys.Stdio } {
+    let dir = "${st(Mac.tmp())}LovelyClipboard-${st(g(g(cls("NSUUID"),"UUID"),"UUIDString"))}"
+    let fm = g(cls("NSFileManager"),"defaultManager")
+    assert has(d(fm,"createDirectoryAtPath:withIntermediateDirectories:attributes:error:",ns(dir),1,0,0),1)
+    let path = "${dir}/Runs.sqlite"
+    let db = database(path)
+    let pb = g(cls("NSPasteboard"),"pasteboardWithUniqueName")
+    let ctrl = Controller { db,pb,testing:true }
+    ctrl.jobs.start(path)
+    ctrl.start()
+    assert ctrl.jobs.writers!=0 && ctrl.hot!=0
+    let base = footprint()
+    for i in 0..999 {
+        let p = Mac.pool()
+        let text = "History ${i} · Original sample text · 研修"
+        let _ = record(db,plain(text),text,"com.apple.TextEdit",0,999,268435456)
+        Mac.pop(p)
+    }
+    let built = footprint()
+    let peak:u64 = 0
+    let times:Vec<u64>=[]
+    for i in 0..20 {
+        let p=Mac.pool()
+        let t=Mac.tick()
+        ctrl.open(3)
+        times.push(((Mac.tick()-t)*1000000.0).to_u64())
+        assert ctrl.ui.matches.len()==999
+        ctrl.ui.select(998,db,ctrl.bar)
+        assert ctrl.ui.selected==998
+        assert ctrl.ui.offset>950
+        ctrl.ui.select(0,db,ctrl.bar)
+        if i==0 {
+            ctrl.ui.due=0.0
+            ctrl.ui.updatePreview(db)
+            Mac.join(ctrl.jobs.images,0,Mac.worker().raw())
+            ctrl.finishJobs()
+            assert ctrl.ui.preview!=0
+        }
+        let current=footprint()
+        if current>peak { peak=current }
+        ctrl.hide()
+        call(cls("CATransaction"),"flush")
+        Mac.pop(p)
+    }
+    for n in 0..4 {
+        let token=Mac.pool()
+        let ev=waitEvent(0.08)
+        if ev!=0 { set(app(),"sendEvent:",ev) }
+        Mac.pop(token)
+    }
+    let first=times[0]
+    times.sort_by(|x:u64,y:u64| -> Ordering { x.cmp(y) })
+    let med=times[10]
+    let p95=times[18]
+    std.sys.Stdio.eprintln("20 opens over 999 rows, microseconds to displayIfNeeded: first ${first}, median ${med}, p95 ${p95}")
+    std.sys.Stdio.eprintln("Physical bytes: idle ${base}, loaded ${built}, highest open sample ${peak}, after close ${footprint()}")
+    let _ = Mac.unregisterHot(ctrl.hot)
+    set(g(cls("NSStatusBar"),"systemStatusBar"),"removeStatusItem:",ctrl.item)
+    Mac.drop(ctrl.item)
+    ctrl.jobs.stop()
+    call(pb,"releaseGlobally")
+    let _ = Mac.close(db)
+    let _ = b(fm,"removeItemAtPath:error:",ns(dir),0)
+    0
+}

@@ -1,0 +1,248 @@
+namespace clip
+struct Settings {
+    win: u64 = 0, page: u64 = 0, pin: u64 = 0, text: u64 = 0, input: u64 = 0, key: u64 = 0
+    editor: u64 = 0, group: u64 = 0, ids: Vec<u64> = []
+}
+fn press(parent: u64,title: str,tag: u64,rect: Rect) -> u64 needs { Mac } {
+    let v = c(cls("NSButton"),"buttonWithTitle:target:action:",ns(title),g(app(),"delegate"),sel("choose:"))
+    target(v,tag)
+    sub(parent,v,rect)
+}
+fn note(p: u64,s: str,y: f64) needs { Mac } {
+    let _ = label(p,s,r(32.0,y,505.0,17.0),11.5,color("secondaryLabelColor"))
+}
+fn legend(p: u64,s: str,y: f64) needs { Mac } {
+    let t = label(p,s,r(32.0,y,505.0,20.0),13.0,color("labelColor"))
+    set(t,"setFont:",font(13.0,true))
+}
+fn check(p: u64,t: str,tag: u64,on: bool,x: f64,y: f64) needs { Mac } {
+    let v = c(cls("NSButton"),"checkboxWithTitle:target:action:",ns(t),g(app(),"delegate"),sel("choose:"))
+    target(v,tag)
+    set(v,"setState:",tr(on))
+    call(v,"sizeToFit")
+    let _ = sub(p,v,r(x,y,frame(v).w+4.0,21.0))
+}
+fn choices(p: u64,options: Vec<str>,index: u64,tag: u64,rect: Rect) -> u64 needs { Mac } {
+    let v = view(p,"NSPopUpButton",rect)
+    for t in options { put(v,"addItemWithTitle:",t) }
+    set(v,"selectItemAtIndex:",limit(index,options.len()-1))
+    target(v,tag)
+    v
+}
+fn choice(p: u64,name: str,options: Vec<str>,index: u64,tag: u64,y: f64) needs { Mac } {
+    let _ = label(p,name,r(32.0,y+5.0,168.0,18.0),13.0,color("labelColor"))
+    let _ = choices(p,options,index,tag,r(208.0,y,308.0,26.0))
+}
+fn edit(p: u64,t: str,placeholder: str,rect: Rect) -> u64 needs { Mac } {
+    let v = view(p,"NSTextField",rect)
+    put(v,"setStringValue:",t)
+    put(v,"setPlaceholderString:",placeholder)
+    set(v,"setFont:",font(13.0,false))
+    set(g(v,"cell"),"setScrollable:",1)
+    v
+}
+fn multiline(p: u64,t: str,rect: Rect) -> u64 needs { Mac } {
+    let scroll = view(p,"NSScrollView",rect)
+    set(scroll,"setBorderType:",1)
+    set(scroll,"setHasVerticalScroller:",1)
+    let v = auto(Mac.rect(fp(),alloc("NSTextView"),sel("initWithFrame:"),0.0,0.0,rect.w-5.0,rect.h-5.0))
+    set(v,"setRichText:",0)
+    set(v,"setFont:",font(13.0,false))
+    set(v,"setAllowsUndo:",1)
+    set(v,"setAutomaticQuoteSubstitutionEnabled:",0)
+    set(v,"setAutomaticDashSubstitutionEnabled:",0)
+    set(v,"setAutomaticSpellingCorrectionEnabled:",0)
+    set(v,"setAutoresizingMask:",2)
+    put(v,"setString:",t)
+    set(scroll,"setDocumentView:",v)
+    v
+}
+fn shortcutNames() -> Vec<str> { ["⌃⇧⌘C","⌃⌥V","⌃⇧⌘V","⌃⌥⌘C","⌃⌥Space","Menu only"] }
+fn switches() -> Vec<str> { ["paste","plain","text","images","files","icons","title","symbols","bottom","paused","clearQuit","clearPB","allow","recent","login"] }
+fn ignoreKey(group: u64) -> str { match group { 0 => "apps",1 => "types",_ => "patterns" } }
+fn Settings.render(mut s: Settings,db: u64) needs { Mac } {
+    let main = g(s.win,"contentView")
+    set(s.win,"makeFirstResponder:",0)
+    erase(main)
+    let names = ["General","Storage","Appearance","Pins","Ignore","Advanced"]
+    let icons = ["gearshape","externaldrive","paintpalette","pin","hand.raised","slider.horizontal.3"]
+    for i in 0..6 {
+        let v = press(main,names[i],100+i,r(8.0+92.0*i.to_f64(),348.0,90.0,58.0))
+        set(v,"setBordered:",0)
+        set(v,"setImage:",symbol(icons[i],names[i]))
+        set(v,"setImagePosition:",5)
+        set(v,"setFont:",font(12.0,false))
+        if s.page==i {
+            set(v,"setContentTintColor:",color("controlAccentColor"))
+            let _ = box(main,r(26.0+92.0*i.to_f64(),348.0,54.0,2.5),color("controlAccentColor"),1.25)
+        }
+    }
+    line(main,0.0,347.0,568.0)
+    put(s.win,"setTitle:","LovelyClipboard  ·  ${names[s.page]}")
+    if s.page==0 {
+        choice(main,"Open",shortcutNames(),pref("shortcut",0),120,292.0)
+        choice(main,"Search",["Exact","Fuzzy","Regular expressions","Mixed"],pref("mode",0),121,255.0)
+        check(main,"Paste automatically",140,pref("paste",1)==1,32.0,207.0)
+        check(main,"Paste without formatting",141,pref("plain",0)==1,263.0,207.0)
+        let autoPaste = pref("paste",1)==1
+        let noStyle = pref("plain",0)==1
+        let first = if autoPaste { if noStyle { "Paste plain text" } else { "Paste" } } else { "Copy" }
+        let second = if autoPaste { "Copy" } else if noStyle { "Paste plain text" } else { "Paste" }
+        note(main,"Return    ${first}          ⌥Return    ${second}          ⇧Return    ${if noStyle { "Paste" } else { "Paste plain text" }}",180.0)
+        note(main,"⌥P    Pin or unpin          ⌥⌫    Delete          ⌘1–9    Choose a recent item",156.0)
+        line(main,32.0,135.0,500.0)
+        check(main,"Launch at login",154,g(g(cls("SMAppService"),"mainAppService"),"status")==1,32.0,96.0)
+        if Mac.trusted()==0 {
+            note(main,"Automatic paste needs Accessibility access. Copy and ⌘V work without it.",63.0)
+            let _ = press(main,"Open Accessibility Settings…",180,r(27.0,20.0,235.0,32.0))
+        } else { note(main,"Accessibility access is enabled for automatic paste.",63.0) }
+    } else if s.page==1 {
+        legend(main,"Keep in history",300.0)
+        check(main,"Text and formatting",142,pref("text",1)==1,32.0,268.0)
+        check(main,"Images",143,pref("images",1)==1,242.0,268.0)
+        check(main,"Files",144,pref("files",1)==1,382.0,268.0)
+        let counts = [25u64,50,100,200,500,999]
+        let idx: u64 = 5
+        for i in 0..counts.len() { if counts[i]==pref("historySize",999) { idx=i } }
+        choice(main,"History size",["25 items","50 items","100 items","200 items","500 items","999 items"],idx,122,216.0)
+        choice(main,"Storage budget",["64 MB","128 MB","256 MB","512 MB","1 GB","2 GB"],pref("budgetIndex",2),123,176.0)
+        choice(main,"Sort by",["Last copy","First copy","Number of copies"],pref("sort",0),124,136.0)
+        let kb = scalar(db,"SELECT page_count*page_size/1024 FROM pragma_page_count,pragma_page_size")
+        let n = scalar(db,"SELECT count(*) FROM clips")
+        legend(main,"${n} items   ·   ${kb} KB on disk",82.0)
+        note(main,"The oldest unpinned copies expire first. Up to 512 MB per copy.",55.0)
+        note(main,"The local database includes titles and metadata in addition to the content budget.",32.0)
+    } else if s.page==2 {
+        choice(main,"Open at",["Cursor","Menu icon","Screen center","Last position"],pref("position",0),125,299.0)
+        choice(main,"Search field",["Always","While searching"],pref("header",0),126,265.0)
+        choice(main,"Footer",["Compact","Classic","Hidden"],pref("footMode",0),127,231.0)
+        choice(main,"Preview delay",["Off","250 ms","750 ms","1.5 seconds","3 seconds"],pref("delayIndex",3),128,197.0)
+        choice(main,"Image height",["16 points","40 points","64 points","100 points"],pref("imageIndex",1),129,163.0)
+        choice(main,"Highlight matches",["Bold","Underline","Italic"],pref("highlight",0),130,129.0)
+        check(main,"Show application icons",145,pref("icons",1)==1,32.0,92.0)
+        check(main,"Show title",146,pref("title",1)==1,302.0,92.0)
+        check(main,"Show special symbols",147,pref("symbols",1)==1,32.0,63.0)
+        check(main,"Pin to bottom",148,pref("bottom",0)==1,302.0,63.0)
+        let _ = press(main,"Reset window size",181,r(26.0,15.0,164.0,32.0))
+        noteRight(main,"Use ⌘, to return if the footer is hidden.")
+    } else if s.page==3 {
+        let entries = list(db,0,false)
+        s.ids = []
+        let options: Vec<str> = []
+        let idx: u64 = 0
+        for i in 0..entries.len() {
+            let e = entries[i]
+            if e.pin=="" { break }
+            if e.id==s.pin { idx = i }
+            s.ids.push(e.id)
+            options.push("⌘${st(g(ns(e.pin),"uppercaseString"))}   ${st(shorten(ns(caption(e)),46))}")
+        }
+        if options.len()==0 {
+            legend(main,"Pin a copy to keep it here",282.0)
+            note(main,"Highlight it in history and press ⌥P. You can edit its title and shortcut here.",249.0)
+            return
+        }
+        let e = entries[idx]
+        s.pin = e.id
+        let _ = choices(main,options,idx,131,r(30.0,287.0,503.0,28.0))
+        s.key = edit(main,e.pin,"Key",r(32.0,248.0,45.0,24.0))
+        s.input = edit(main,e.alias,"Custom title",r(86.0,248.0,444.0,24.0))
+        let txt = if e.kind==0 && scalar(db,"SELECT folder='' FROM clips WHERE id=${s.pin}")==1 { st(displayText(readClip(db,s.pin))) } else { "Large items, files and images keep their original contents." }
+        s.text = multiline(main,txt,r(32.0,99.0,498.0,134.0))
+        set(s.text,"setEditable:",tr(e.kind==0 && scalar(db,"SELECT folder='' FROM clips WHERE id=${s.pin}")==1))
+        note(main,"Editing text removes its formatting. Choose an unused letter for the shortcut.",70.0)
+        let _ = press(main,"Unpin",182,r(25.0,22.0,95.0,32.0))
+        let _ = press(main,"Save changes",183,r(392.0,22.0,144.0,32.0))
+    } else if s.page==4 {
+        choice(main,"Ignore by",["Application bundle ID","Pasteboard type","Regular expression"],s.group,132,292.0)
+        s.editor = multiline(main,option(ignoreKey(s.group),if s.group==1 { EXTRA } else { "" }),r(32.0,119.0,498.0,158.0))
+        if s.group==0 { check(main,"Ignore all applications except those listed",152,pref("allow",0)==1,32.0,83.0) }
+        else if s.group==1 { let _ = press(main,"Restore defaults",185,r(26.0,76.0,158.0,32.0)) }
+        note(main,"Enter one rule per line. Concealed, temporary and generated items are always skipped.",55.0)
+        let _ = press(main,"Save rules",184,r(411.0,14.0,124.0,32.0))
+    } else {
+        check(main,"Pause clipboard history",149,pref("paused",0)==1,32.0,293.0)
+        note(main,"⌥Click the menu icon to pause or resume. ⇧⌥Click skips one copy.",266.0)
+        check(main,"Clear unpinned items on quit",150,pref("clearQuit",0)==1,32.0,220.0)
+        check(main,"Empty the system clipboard when clearing history",151,pref("clearPB",0)==1,32.0,188.0)
+        check(main,"Show the latest copy in the menu bar",153,pref("recent",0)==1,32.0,156.0)
+        choice(main,"Check clipboard every",["50 ms","100 ms","250 ms","500 ms","1 second"],pref("speed",1),133,106.0)
+        note(main,"All history stays on this Mac. Anyone with access to your account can read it.",63.0)
+        note(main,"When paused, other clipboard managers may still record your copies.",39.0)
+    }
+}
+fn noteRight(p: u64,s: str) needs { Mac } { let _ = label(p,s,r(204.0,23.0,338.0,17.0),11.0,color("secondaryLabelColor")) }
+fn Settings.show(mut s: Settings,db: u64) needs { Mac } {
+    if s.win==0 {
+        s.win = Mac.window(fp(),alloc("NSWindow"),sel("initWithContentRect:styleMask:backing:defer:"),0.0,0.0,568.0,414.0,3,2,0)
+        set(s.win,"setReleasedWhenClosed:",0)
+        call(s.win,"center")
+    }
+    s.render(db)
+    set(app(),"activateIgnoringOtherApps:",1)
+    set(s.win,"makeKeyAndOrderFront:",0)
+}
+fn editPin(s: Settings,db: u64) -> bool needs { Mac } {
+    let key = st(g(trim(g(s.key,"stringValue")),"lowercaseString"))
+    let valid = false
+    for letter in pinKeys() { if key==letter { valid = true } }
+    if !valid || scalar(db,"SELECT count(*) FROM clips WHERE pin='${key}' AND id!=${s.pin}")>0 { return false }
+    let alias = st(shorten(trim(g(s.input,"stringValue")),250))
+    let old = readClip(db,s.pin)
+    if old==0 || !sql(db,"BEGIN IMMEDIATE") { return false }
+    let title = st(g(s.text,"string"))
+    if has(g(s.text,"isEditable"),1) && title!=st(displayText(old)) {
+        let data = pack(plain(title))
+        let size = g(data,"length")
+        let hash = g(data,"hash") & 0x7fffffffffffffff
+        let q = query(db,"UPDATE bodies SET data=? WHERE id=${s.pin}")
+        let _ = bindData(q,1,data)
+        let u = query(db,"UPDATE clips SET title=?,bytes=${size},hash=${hash} WHERE id=${s.pin}")
+        let _ = bindText(u,1,st(shorten(ns(title),1000)))
+        let done1 = run(q)
+        let done2 = run(u)
+        if !done1 || !done2 || size==0 || title.trim()=="" {
+            let _ = sql(db,"ROLLBACK")
+            return false
+        }
+    }
+    let q = query(db,"UPDATE clips SET pin='${key}',alias=? WHERE id=${s.pin}")
+    let _ = bindText(q,1,alias)
+    if run(q) && sql(db,"COMMIT") { invalidate(); return true }
+    let _ = sql(db,"ROLLBACK")
+    false
+}
+fn access() needs { Mac } {
+    set(workspace(),"openURL:",a(cls("NSURL"),"URLWithString:",ns("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")))
+}
+fn Settings.handle(mut s: Settings,tag: u64,db: u64) needs { Mac } {
+    let sender = a(g(s.win,"contentView"),"viewWithTag:",tag)
+    let idx = if tag>=120 && tag<=133 { g(sender,"indexOfSelectedItem") } else { 0u64 }
+    if tag>=100 && tag<106 { s.page = tag-100 }
+    else if tag>=120 && tag<=133 {
+        let keys = ["shortcut","mode","historySize","budgetIndex","sort","position","header","footMode","delayIndex","imageIndex","highlight","pinIndex","ignoreGroup","speed"]
+        let value = idx
+        if tag==122 { let sizes = [25u64,50,100,200,500,999];value = sizes[idx] }
+        if tag==123 { let sizes = [64u64,128,256,512,1024,2048];save("budget",sizes[idx]) }
+        if tag==128 { let times = [0u64,250,750,1500,3000];save("delay",times[idx]) }
+        if tag==129 { let heights = [16u64,40,64,100];save("imageHeight",heights[idx]) }
+        if tag==131 { s.pin = s.ids[idx] }
+        else if tag==132 { s.group = idx }
+        else { save(keys[tag-120],value) }
+    } else if tag>=140 && tag<=154 {
+        let state = g(sender,"state")
+        if tag==154 {
+            let service = g(cls("SMAppService"),"mainAppService")
+            let ok = a(service,if state==1 { "registerAndReturnError:" } else { "unregisterAndReturnError:" },0)
+            if !has(ok,1) { let _ = alert("Couldn’t update login items","Move LovelyClipboard to Applications and try again.","OK","") }
+        } else { let keys = switches();save(keys[tag-140],state) }
+        if tag==152 { return }
+    } else if tag==180 { access();return }
+    else if tag==181 { save("width",450);save("height",800) }
+    else if tag==182 { let _ = toggle(db,s.pin);s.pin=0 }
+    else if tag==183 {
+        if !editPin(s,db) { let _ = alert("Check the shortcut and content","Use a free letter from BCDEFGHIJKLMNORSTUXY and keep the content nonempty.","OK","");return }
+    } else if tag==184 { add(defaults(),ignoreKey(s.group),g(s.editor,"string")) }
+    else if tag==185 { put(s.editor,"setString:",EXTRA);return }
+    s.render(db)
+}

@@ -1,0 +1,132 @@
+namespace clip
+
+// Keep metadata on separate pages from the compressed pasteboard records.
+// Only the visible history holds Love strings. No untrusted input becomes SQL.
+struct Entry {
+    id: u64 = 0, folded: str = "", title: str = "", pin: str = "", source: str = "", kind: u64 = 0
+    first: u64 = 0, last: u64 = 0, count: u64 = 1, alias: str = ""
+}
+fn sql(db: u64,s: str) -> bool needs { Mac } { Mac.exec(db,"${s}\0",0,0,0)==0 }
+fn query(db: u64,s: str) -> u64 needs { Mac } {
+    let q: u64 = 0
+    if Mac.prepare(db,"${s}\0",-1,mut q,0)!=0 { return 0 }
+    q
+}
+fn bindText(q: u64,i: i32,t: str) -> bool needs { Mac } {
+    Mac.bind(q,i,"${t}\0",t.len().to_i32(),std.u64.MAX)==0
+}
+fn bindData(q: u64,i: i32,data: u64) -> bool needs { Mac } {
+    Mac.bindBlob(q,i,g(data,"bytes"),g(data,"length").to_i32(),0)==0
+}
+fn column(q: u64,i: i32) -> str needs { Mac } { Mac.textCol(q,i).to_str() ?? "" }
+fn run(q: u64) -> bool needs { Mac } {
+    let ok = Mac.step(q)==101
+    let _ = Mac.finish(q)
+    ok
+}
+fn scalar(db: u64,s: str) -> u64 needs { Mac } {
+    let q = query(db,s)
+    let out = if Mac.step(q)==100 { Mac.intCol(q,0) } else { 0u64 }
+    let _ = Mac.finish(q)
+    out
+}
+fn database(path: str) -> u64 needs { Mac } {
+    let db: u64 = 0
+    if Mac.open("${path}\0",mut db)!=0 { let _ = Mac.close(db);return 0 }
+    if !sql(db,"PRAGMA auto_vacuum=INCREMENTAL; PRAGMA cache_size=-512; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA wal_autocheckpoint=256; PRAGMA journal_size_limit=1048576; PRAGMA secure_delete=ON; PRAGMA foreign_keys=ON; PRAGMA temp_store=MEMORY; PRAGMA busy_timeout=50; CREATE TABLE IF NOT EXISTS clips(id INTEGER PRIMARY KEY AUTOINCREMENT,folder TEXT NOT NULL DEFAULT '',title TEXT NOT NULL,pin TEXT NOT NULL DEFAULT '',source TEXT NOT NULL,kind INTEGER,created INTEGER,seen INTEGER,hits INTEGER DEFAULT 1,alias TEXT NOT NULL DEFAULT '',bytes INTEGER,hash INTEGER); CREATE TABLE IF NOT EXISTS bodies(id INTEGER PRIMARY KEY REFERENCES clips(id) ON DELETE CASCADE,data BLOB NOT NULL); CREATE TABLE IF NOT EXISTS garbage(name TEXT PRIMARY KEY); CREATE TRIGGER IF NOT EXISTS unlink_data AFTER DELETE ON clips WHEN old.folder!='' BEGIN INSERT OR IGNORE INTO garbage VALUES (old.folder); END; CREATE TABLE IF NOT EXISTS tally(total INTEGER NOT NULL); INSERT INTO tally SELECT COALESCE(SUM(bytes),0) FROM clips HAVING NOT EXISTS(SELECT 1 FROM tally); CREATE TRIGGER IF NOT EXISTS plus AFTER INSERT ON clips BEGIN UPDATE tally SET total=total+new.bytes; END; CREATE TRIGGER IF NOT EXISTS minus AFTER DELETE ON clips BEGIN UPDATE tally SET total=total-old.bytes; END; CREATE TRIGGER IF NOT EXISTS adjust AFTER UPDATE OF bytes ON clips BEGIN UPDATE tally SET total=total-old.bytes+new.bytes; END; CREATE INDEX IF NOT EXISTS recent ON clips(seen DESC); CREATE INDEX IF NOT EXISTS fingerprint ON clips(hash,bytes);") {
+        let _ = Mac.close(db)
+        return 0
+    }
+    db
+}
+fn path() -> str needs { Mac } {
+    let root = "${st(Mac.filename())}/Library/Application Support/LovelyClipboard"
+    let _ = d(g(cls("NSFileManager"),"defaultManager"),"createDirectoryAtPath:withIntermediateDirectories:attributes:error:",ns(root),1,0,0)
+    "${root}/History.sqlite3"
+}
+fn prune(db: u64,maxItems: u64,bytes: u64) -> bool needs { Mac } {
+    let count = scalar(db,"SELECT count(*) FROM clips")
+    if count>maxItems && !sql(db,"DELETE FROM clips WHERE id IN (SELECT id FROM clips WHERE pin='' ORDER BY seen LIMIT ${count-maxItems})") { return false }
+    if scalar(db,"SELECT total FROM tally")<=bytes { return true }
+    sql(db,"DELETE FROM clips WHERE id IN (SELECT id FROM (SELECT id,pin,sum(bytes) OVER (ORDER BY (pin!='') DESC,seen DESC,id DESC ROWS UNBOUNDED PRECEDING) AS total FROM clips) WHERE pin='' AND total>${bytes})")
+}
+fn stamp() -> u64 needs { Mac } { ((Mac.tick()+978307200.0)*1000000.0).to_u64() }
+fn pack(records: u64) -> u64 needs { Mac } {
+    let blob = d(cls("NSPropertyListSerialization"),"dataWithPropertyList:format:options:error:",records,200,0,0)
+    if g(blob,"length")>16777216 { return 0 }
+    b(blob,"compressedDataUsingAlgorithm:error:",0,0)
+}
+fn unpack(data: u64) -> u64 needs { Mac } {
+    let raw = b(data,"decompressedDataUsingAlgorithm:error:",0,0)
+    if raw==0 { return 0 }
+    d(cls("NSPropertyListSerialization"),"propertyListWithData:options:format:error:",raw,0,0,0)
+}
+fn rawClip(db: u64,id: u64) -> u64 needs { Mac } {
+    let q = query(db,"SELECT data FROM bodies WHERE id=${id}")
+    let data: u64 = 0
+    if Mac.step(q)==100 { data = b(cls("NSData"),"dataWithBytes:length:",Mac.blob(q,0),Mac.size(q,0).to_u64()) }
+    let _ = Mac.finish(q)
+    unpack(data)
+}
+fn record(db: u64,records: u64,title: str,source: str,kind: u64,count: u64,budget: u64) -> u64 needs { Mac } {
+    let rawSize = weight(records)
+    if rawSize>262144 && root(db)!="" { return largeRecord(db,records,title,source,kind,count,budget,rawSize) }
+    let data = pack(records)
+    let size = g(data,"length")
+    if size==0 || size>budget { return 0 }
+    let hash = g(data,"hash") & 0x7fffffffffffffff
+    let q = query(db,"SELECT id FROM clips JOIN bodies USING(id) WHERE hash=${hash} AND bytes=${size} AND data=? LIMIT 1")
+    let id: u64 = 0
+    if bindData(q,1,data) && Mac.step(q)==100 { id = Mac.intCol(q,0) }
+    let _ = Mac.finish(q)
+    let t = stamp()
+    if id!=0 {
+        let u = query(db,"UPDATE clips SET hits=hits+1,seen=${t},source=? WHERE id=${id}")
+        let _ = bindText(u,1,source)
+        if run(u) { return id }
+        return 0
+    }
+    if !sql(db,"BEGIN IMMEDIATE") { return 0 }
+    let insert = query(db,"INSERT INTO clips(title,source,kind,created,seen,bytes,hash) VALUES (?,?,${kind},${t},${t},${size},${hash})")
+    let _ = bindText(insert,1,title)
+    let _ = bindText(insert,2,source)
+    if run(insert) {
+        id = Mac.last(db)
+        let body = query(db,"INSERT INTO bodies VALUES (${id},?)")
+        let _ = bindData(body,1,data)
+        if run(body) && prune(db,count,budget) && scalar(db,"SELECT id FROM clips WHERE id=${id}")==id && sql(db,"COMMIT") { return id }
+    }
+    let _ = sql(db,"ROLLBACK")
+    0
+}
+fn list(db: u64,sort: u64,bottom: bool) -> Vec<Entry> needs { Mac } {
+    let rows: Vec<Entry> = []
+    let order = if sort==1 { "created" } else if sort==2 { "hits" } else { "seen" }
+    let pins = if bottom { "ASC" } else { "DESC" }
+    let q = query(db,"SELECT id,title,pin,source,kind,created,seen,hits,alias FROM clips ORDER BY (pin!='') ${pins},pin ASC,${order} DESC,seen DESC,id DESC")
+    while Mac.step(q)==100 {
+        let title = column(q,1)
+        let alias = column(q,8)
+        let folded = if alias=="" { std.text.lower(title) } else { std.text.lower(alias) }
+        rows.push(Entry { id: Mac.intCol(q,0),title: move title,folded: move folded,pin: column(q,2),source: column(q,3),kind: Mac.intCol(q,4),first: Mac.intCol(q,5),last: Mac.intCol(q,6),count: Mac.intCol(q,7),alias: move alias })
+    }
+    let _ = Mac.finish(q)
+    rows
+}
+fn pinKeys() -> Vec<str> { ["b","c","d","e","f","g","h","i","j","k","l","m","n","o","r","s","t","u","x","y"] }
+fn toggle(db: u64,id: u64) -> bool needs { Mac } {
+    if scalar(db,"SELECT pin!='' FROM clips WHERE id=${id}")==1 {
+        return sql(db,"UPDATE clips SET pin='',alias='' WHERE id=${id}")
+    }
+    for key in pinKeys() {
+        if scalar(db,"SELECT count(*) FROM clips WHERE pin='${key}'")==0 {
+            return sql(db,"UPDATE clips SET pin='${key}' WHERE id=${id}")
+        }
+    }
+    false
+}
+fn clear(db: u64,all: bool) -> bool needs { Mac } {
+    invalidate()
+    sql(db,if all { "DELETE FROM clips" } else { "DELETE FROM clips WHERE pin=''" })
+}
+fn caption(e: Entry) -> str { if e.alias!="" { e.alias.clone() } else { e.title.clone() } }
