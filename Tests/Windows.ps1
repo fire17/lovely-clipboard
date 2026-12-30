@@ -58,7 +58,6 @@ public static class ClipTest {
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd, [Out] int[] bounds);
     [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool SetWindowText(IntPtr hwnd, string text);
     [DllImport("gdi32.dll")] public static extern bool BitBlt(IntPtr dst,int x,int y,int w,int h,IntPtr src,int sx,int sy,int op);
     [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, UIntPtr w, IntPtr l);
@@ -162,7 +161,11 @@ $bmp.Dispose()
 $app.Refresh()
 Write-Host "Picker with 11 synthetic rows, working set $($app.WorkingSet64) private bytes $($app.PrivateMemorySize64)"
 $search = [ClipTest]::GetDlgItem($hwnd,11)
-[void][ClipTest]::SetWindowText($search,'Palette')
+# Deliver characters to the real edit control, whose owner is another process.
+foreach ($ch in 'Palette'.ToCharArray()) {
+    if (![ClipTest]::PostMessage($search,0x102,[UIntPtr][uint32]$ch,[IntPtr]1)) { throw 'Keyboard input failed' }
+}
+Confirm-Eventually { [ClipTest]::SendMessage($search,0x0e,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -eq 7 } 'edit accepted all seven characters'
 Confirm-Eventually { [ClipTest]::SendMessage($list,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -eq 1 } 'incremental search'
 [void][ClipTest]::SendMessage([ClipTest]::GetDlgItem($hwnd,23),0xf5,[IntPtr]::Zero,[IntPtr]::Zero)
 Confirm-Eventually { [ClipTest]::SendMessage($list,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -eq 11 } 'clear search'

@@ -21,9 +21,10 @@ jobs:
         shell: powershell
         run: ./Tests/Windows.ps1
       - name: Retain the synthetic Windows fixture panel
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: native-panel-${{ matrix.os }}
           path: ${{ runner.temp }}/picker.png
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 3
