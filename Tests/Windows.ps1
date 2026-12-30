@@ -6,7 +6,7 @@ Set-StrictMode -Version Latest
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'Requires an isolated GitHub-hosted Windows runner.'
 }
-$release = 'https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.1'
+$release = 'https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.2'
 $base = Join-Path $env:RUNNER_TEMP 'Clip release check'
 $installed = Join-Path $env:LOCALAPPDATA 'Programs\LovelyClipboard\LovelyClipboard.exe'
 $history = Join-Path $env:LOCALAPPDATA 'LovelyClipboard'
@@ -55,6 +55,11 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class ClipTest {
+    [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd, [Out] int[] bounds);
+    [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool SetWindowText(IntPtr hwnd, string text);
+    [DllImport("gdi32.dll")] public static extern bool BitBlt(IntPtr dst,int x,int y,int w,int h,IntPtr src,int sx,int sy,int op);
     [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, UIntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr parent, int id);
@@ -101,6 +106,8 @@ try {
 $login = Start-Process $installed -ArgumentList '--login' -PassThru
 Start-Sleep -Seconds 2
 if ($login.HasExited) { throw 'Login invocation exited early' }
+$login.Refresh()
+Write-Host "Hidden login, working set $($login.WorkingSet64) private bytes $($login.PrivateMemorySize64)"
 $login.Kill()
 $login.WaitForExit()
 Write-Host 'PASS launch with --login (no actual reboot)'
@@ -109,3 +116,56 @@ Invoke-Checked $uninstall '/S'
 Confirm-Eventually { !(Test-Path $installed) -and !(Test-Path $shortcut) -and !(Read-Startup) } 'uninstall removes program, shortcut and startup entry'
 if (!(Test-Path "$history\history")) { throw 'History unexpectedly removed' }
 Write-Host 'PASS history retained after removal'
+
+# Reinstall like an ordinary user. Test only synthetic, paused history on a hosted VM.
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+$items = @(
+  'LovelyClipboard', 'Return a selected item to the active app', 'Palette   #3F83EE',
+  (-join ([char[]](0x5e9,0x5dc,0x5d5,0x5dd,32,0x5e2,0x5d5,0x5dc,0x5dd))),
+  'Lunch at 12:30?', 'https://maccy.app/', 'Notes from the workshop - 1. Collect feedback 2. Share the draft',
+  'Ctrl+Shift+C', 'rgba(33, 102, 221, 0.95)', 'San Francisco, CA', 'Boarding passes.pdf'
+)
+$records = @('LC1 12')
+for ($i=0; $i -lt $items.Length; $i++) {
+    $value = $items[$i]
+    $id = $i+1
+    [IO.File]::WriteAllText("$history\$id.clip", $value, $utf8)
+    $records += "$id $([int]($i -lt 2)) 1 $($utf8.GetByteCount($value)) $value"
+}
+[IO.File]::WriteAllText("$history\history", ($records -join "`n")+"`n", $utf8)
+[IO.File]::WriteAllText("$history\options", "manual flash paused`n", $utf8)
+$normal = Start-Process $setup -PassThru
+if (!$normal.WaitForExit(30000) -or $normal.ExitCode -ne 0) { throw 'Normal installation failed' }
+Confirm-Eventually { (Get-Process LovelyClipboard -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0) } 'setup opened history without a second click'
+if (Read-Startup) { throw 'Setup lost the previous login opt-out' }
+$app = Get-Process LovelyClipboard | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1
+$hwnd = $app.MainWindowHandle
+$list = [ClipTest]::GetDlgItem($hwnd,12)
+Confirm-Eventually { [ClipTest]::SendMessage($list,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -eq 11 } 'fixture loaded'
+if ([ClipTest]::SendMessage($list,0x188,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -ne 2) { throw 'Expected first unpinned selection' }
+Start-Sleep -Milliseconds 400
+Add-Type -AssemblyName System.Drawing
+$bounds = New-Object int[] 4
+if (![ClipTest]::GetClientRect($hwnd, $bounds)) { throw 'Could not inspect panel dimensions' }
+Write-Host "Panel size $($bounds[2]) x $($bounds[3]) px"
+$bmp = New-Object Drawing.Bitmap($bounds[2], $bounds[3])
+$g = [Drawing.Graphics]::FromImage($bmp)
+$target = $g.GetHdc()
+$source = [ClipTest]::GetDC($hwnd)
+$ok = [ClipTest]::BitBlt($target,0,0,$bounds[2],$bounds[3],$source,0,0,0x00cc0020)
+[void][ClipTest]::ReleaseDC($hwnd,$source)
+$g.ReleaseHdc($target)
+$g.Dispose()
+if (!$ok) { throw 'Unable to capture synthetic picker' }
+$bmp.Save((Join-Path $env:RUNNER_TEMP 'picker.png'), [Drawing.Imaging.ImageFormat]::Png)
+$bmp.Dispose()
+$app.Refresh()
+Write-Host "Picker with 11 synthetic rows, working set $($app.WorkingSet64) private bytes $($app.PrivateMemorySize64)"
+$search = [ClipTest]::GetDlgItem($hwnd,11)
+[void][ClipTest]::SetWindowText($search,'Palette')
+Confirm-Eventually { [ClipTest]::SendMessage($list,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -eq 1 } 'incremental search'
+[void][ClipTest]::SendMessage([ClipTest]::GetDlgItem($hwnd,23),0xf5,[IntPtr]::Zero,[IntPtr]::Zero)
+Confirm-Eventually { [ClipTest]::SendMessage($list,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -eq 11 } 'clear search'
+[void][ClipTest]::SendMessage([ClipTest]::GetDlgItem($hwnd,9),0xf5,[IntPtr]::Zero,[IntPtr]::Zero)
+if (!$app.WaitForExit(5000)) { throw 'Power action did not quit' }
+Write-Host 'PASS native panel controls'

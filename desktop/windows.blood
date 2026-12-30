@@ -2,6 +2,44 @@ namespace desktop
 @derive(Copy)
 @repr(C) struct Message { hwnd: u64,kind: u32,pad: u32,w: u64,l: u64,time: u32,x: i32,y: i32,extra: u32 }
 extern service OS {
+    fn dc(win:u64) -> u64="GetDC"
+    fn releaseDC(win:u64,dc:u64) -> i32="ReleaseDC"
+    fn forward(proc:u64,win:u64,msg:u32,w:u64,l:u64) -> u64="CallWindowProcW"
+    @c_symbol("lovely_editproc") fn editProc() -> std.ffi.CFn<fn(u64,u32,u64,u64) -> u64>
+    fn visible(win:u64) -> i32="IsWindowVisible"
+    fn iconic(win:u64) -> i32="IsIconic"
+    fn dpi() -> u32="GetDpiForSystem"
+    fn readSlot(win:u64,idx:i32) -> u64="GetWindowLongPtrW"
+    fn child(win:u64,id:i32) -> u64="GetDlgItem"
+    fn parent(win:u64) -> u64="GetParent"
+    fn moveWin(win:u64,x:i32,y:i32,w:i32,h:i32,paint:i32) -> i32="MoveWindow"
+    fn resize(win:u64,z:u64,x:i32,y:i32,w:i32,h:i32,flags:u32) -> i32="SetWindowPos"
+    fn roundMask(x:i32,y:i32,w:i32,h:i32,rx:i32,ry:i32) -> u64="CreateRoundRectRgn"
+    fn shape(win:u64,roundMask:u64,paint:i32) -> i32="SetWindowRgn"
+    fn client(win:u64,mut out:Box) -> i32="GetClientRect"
+    fn winRect(win:u64,mut out:Box) -> i32="GetWindowRect"
+    fn workArea(op:u32,n:u32,mut out:Box,f:u32) -> i32="SystemParametersInfoW"
+    fn invalidate(win:u64,area:u64,erase:i32) -> i32="InvalidateRect"
+    fn begin(win:u64,mut area:Painting) -> u64="BeginPaint"
+    fn end(win:u64,mut area:Painting) -> i32="EndPaint"
+    fn select(dc:u64,res:u64) -> u64="SelectObject"
+    fn dispose(res:u64) -> i32="DeleteObject"
+    fn brush(dc:u64,c:u32) -> u32="SetDCBrushColor"
+    fn fill(dc:u64,mut b:Box,brush:u64) -> i32="FillRect"
+    fn round(dc:u64,l:i32,t:i32,r:i32,b:i32,w:i32,h:i32) -> i32="RoundRect"
+    fn oval(dc:u64,l:i32,t:i32,r:i32,b:i32) -> i32="Ellipse"
+    fn pen(style:i32,thick:i32,c:u32) -> u64="CreatePen"
+    fn at(dc:u64,x:i32,y:i32,prev:u64) -> i32="MoveToEx"
+    fn stroke(dc:u64,x:i32,y:i32) -> i32="LineTo"
+    fn ink(dc:u64,c:u32) -> u32="SetTextColor"
+    fn back(dc:u64,c:u32) -> u32="SetBkColor"
+    fn mode(dc:u64,mode:i32) -> i32="SetBkMode"
+    fn font(h:i32,w:i32,angle:i32,orientation:i32,weight:i32,italic:u32,underline:u32,strike:u32,charset:u32,outPrec:u32,clip:u32,quality:u32,pitch:u32,@ptr face:[u16]) -> u64="CreateFontW"
+    fn label(dc:u64,@ptr text:[u16],count:i32,mut b:Box,flags:u32) -> i32="DrawTextW"
+    @c_symbol("RtlMoveMemory") fn moveAddr() -> std.ffi.CFn<fn() -> ()>
+    @indirect fn readDraw(fp:u64,mut dest:Draw,src:u64,n:u64)
+    @indirect fn fetchRow(fp:u64,win:u64,msg:u32,w:u64,@ptr mut buf:[u16]) -> u64
+
     fn tray(op:u32,mut data:TrayData) -> i32 = "Shell_NotifyIconW"
     fn make(inst:u64,w:i32,h:i32,planes:u8,bits:u8,@ptr mask:[u16],@ptr color:[u32]) -> u64 = "CreateIcon"
     fn destroy(icon:u64) -> i32="DestroyIcon"
@@ -108,9 +146,241 @@ fn readText(win: u64,ignored: u32) -> str needs { Worker } {
     let _=Worker.close()
     result
 }
+// Native Windows owner drawing. The edit control retains IME support, the
+// list retains native keyboard selection, and only visible rows are painted.
+@derive(Copy)
+@repr(C) struct Box { l:i32=0,t:i32=0,r:i32=0,b:i32=0 }
+@repr(C) struct Painting { words:[u64;12] }
+@repr(C) struct Draw {
+    kind:u32=0,id:u32=0,index:u32=0,action:u32=0,state:u32=0,pad:u32=0
+    win:u64=0,dc:u64=0,bounds:Box=Box {},data:u64=0
+}
+const BASE:u32=0x606163
+const FIELD:u32=0x707171
+const RULE:u32=0x777878
+const ACTIVE:u32=0x965597
+const INK:u32=0xeeeeee
+const SUB:u32=0xd3d3d3
+fn px(s:i32,v:i32) -> i32 { (s*v+48)/96 }
+fn rect(l:i32,t:i32,r:i32,b:i32) -> Box { Box { l,t,r,b } }
+fn surface(dc:u64,area:Box,color:u32,corner:i32) needs { OS } {
+    let _=OS.brush(dc,color)
+    if corner==0 {
+        let b=area
+        let _=OS.fill(dc,mut b,OS.stock(18))
+        return
+    }
+    let pen=OS.select(dc,OS.stock(8))
+    let brush=OS.select(dc,OS.stock(18))
+    let _=OS.round(dc,area.l,area.t,area.r+1,area.b+1,corner,corner)
+    let _=OS.select(dc,brush)
+    let _=OS.select(dc,pen)
+}
+fn writeLabel(dc:u64,area:Box,text:str,c:u32,flags:u32) needs { OS } {
+    let b=area
+    let w=wide(text)
+    let _=OS.mode(dc,1)
+    let _=OS.ink(dc,c)
+    let _=OS.label(dc,w.view_of(),-1,mut b,0x8824|flags)
+}
+fn segment(dc:u64,x:i32,y:i32,a:i32,b:i32) needs { OS } {
+    let _=OS.at(dc,x,y,0)
+    let _=OS.stroke(dc,a,b)
+}
+fn symbolAt(dc:u64,kind:u32,s:i32,x:i32,y:i32,color:u32) needs { OS } {
+    let p=OS.pen(0,px(s,1),color)
+    let before=OS.select(dc,p)
+    let old=OS.select(dc,OS.stock(5))
+    let u=px(s,1);let r=px(s,6);let m=px(s,4);let k=px(s,2)
+    if kind==1 {
+        let _=OS.oval(dc,x-r,y-r,x+m+u,y+m+u)
+        segment(dc,x+m-u,y+m-u,x+r+u,y+r+u)
+    } else if kind==2 {
+        let _=OS.oval(dc,x-r,y-r,x+r+u,y+r+u)
+        segment(dc,x-k,y-k,x+k+1,y+k+1)
+        segment(dc,x-k,y+k,x+k+1,y-k-1)
+    } else if kind==3 {
+        surface(dc,rect(x-k,y-r,x+k,y),color,0)
+        surface(dc,rect(x-m,y-r,x+m,y-r+u),color,0)
+        segment(dc,x-k,y-u,x-m,y+k)
+        segment(dc,x+k,y-u,x+m,y+k)
+        surface(dc,rect(x-m,y+u,x+m+1,y+k+1),color,0)
+        segment(dc,x,y+k,x,y+r+1)
+    } else if kind==6 {
+        let _=OS.round(dc,x-m-u,y-m,x+m+u+1,y+r+1,k,k)
+        segment(dc,x-r,y-m,x+r+1,y-m)
+        segment(dc,x-k,y-r,x+k+1,y-r)
+        for i in 0..3 { let dx=x+(i.to_i32()-1)*k;segment(dc,dx,y-k,dx,y+m+1) }
+    } else if kind==19 {
+        let _=OS.oval(dc,x-r,y-r,x+r+1,y+r+1)
+        let _=OS.oval(dc,x-k,y-k,x+k+1,y+k+1)
+        let edge=px(s,8)
+        segment(dc,x-edge,y,x-r+1,y);segment(dc,x+r,y,x+edge+1,y)
+        segment(dc,x,y-edge,x,y-r+1);segment(dc,x,y+r,x,y+edge+1)
+        segment(dc,x-r,y-r,x-m+1,y-m+1);segment(dc,x+m,y+m,x+r+1,y+r+1)
+        segment(dc,x-r,y+r,x-m+1,y+m-1);segment(dc,x+m,y-m,x+r+1,y-r-1)
+    } else if kind==22 {
+        let _=OS.oval(dc,x-r,y-r,x+r+1,y+r+1)
+        segment(dc,x,y-u,x,y+m)
+        segment(dc,x,y-m,x,y-k)
+    } else if kind==9 {
+        let _=OS.oval(dc,x-r,y-r,x+r+1,y+r+1)
+        surface(dc,rect(x-k,y-r-u,x+k+1,y-m),BASE,0)
+        segment(dc,x,y-r-u,x,y+1)
+    }
+    let _=OS.select(dc,old)
+    let _=OS.select(dc,before)
+    let _=OS.dispose(p)
+}
+fn paper(dc:u64,col:u32) -> u64 needs { OS } {
+    let _=OS.back(dc,col)
+    let _=OS.ink(dc,INK)
+    let _=OS.brush(dc,col)
+    OS.stock(18)
+}
+// Draw a placeholder without putting placeholder text into the edit buffer.
+// All input, selection, accessibility and IME messages go to the native edit.
+@c_fn("lovely_editproc")
+pub fn editCallback(win:u64,msg:u32,w:u64,l:u64) -> u64 {
+    provide { std.Unsafe } { provide { OS } {
+        let original=OS.readSlot(win,-21)
+        if original==0 { return OS.def(win,msg,w,l) }
+        let result=OS.forward(original,win,msg,w,l)
+        if msg==15 && OS.send(win,14,0,0)==0 {
+            let dc=OS.dc(win)
+            let area=Box {}
+            let _=OS.client(win,mut area)
+            area.l=px(OS.dpi().to_i32(),3)
+            let old=OS.select(dc,OS.send(win,49,0,0))
+            writeLabel(dc,area,"type to search…",0xbdbdbd,0)
+            let _=OS.select(dc,old)
+            let _=OS.releaseDC(win,dc)
+        }
+        result
+    } }
+}
+fn paintItem(arg:u64) needs { OS } {
+    let d=Draw {}
+    OS.readDraw(OS.moveAddr().raw(),mut d,arg,64)
+    let b=d.bounds
+    let s=OS.dpi().to_i32()
+    let mid=(b.t+b.b)/2
+    let dc=d.dc
+    let font=OS.select(dc,OS.send(d.win,49,0,0))
+    surface(dc,b,BASE,0)
+    if d.id==12 && d.index!=0xffffffff {
+        let i=d.index.to_u64()
+        let selected=(d.state&1)!=0
+        let count=OS.readSlot(d.win,-21)
+        let pinned=i<count
+        let split=i+1==count && count<OS.send(d.win,0x18b,0,0)
+        if split { b.b-=px(s,7) }
+        let key=if i<9 { "Ctrl ${i+1}" } else { "" }
+        let end=if key!="" { b.r-px(s,55) } else { b.r-px(s,10) }
+        if selected { surface(dc,b,ACTIVE,px(s,10)) }
+        let len=OS.send(d.win,0x18a,i,0)
+        if len<1024 {
+            let buf=Vec.filled<u16>(len+1,0)
+            let _=OS.fetchRow(OS.sendAddr().raw(),d.win,0x189,i,mut buf[0..len+1])
+            writeLabel(dc,rect(px(s,10),b.t,if pinned { end-px(s,20) } else { end },b.b),utf(buf),if selected { 0xffffff } else { INK },0)
+        }
+        if pinned { symbolAt(dc,3,s,end-px(s,6),(b.t+b.b)/2,SUB) }
+        if key!="" { writeLabel(dc,rect(b.r-px(s,56),b.t,b.r-px(s,10),b.b),key,if selected { 0xf1ddf2 } else { SUB },2) }
+        if split {
+            surface(dc,rect(px(s,10),b.b+px(s,3),b.r-px(s,10),b.b+px(s,3)+1),RULE,0)
+        }
+    } else if d.id!=12 {
+        if (d.state&1)!=0 || (d.state&16)!=0 { surface(dc,b,FIELD,px(s,8)) }
+        if d.id==2 || d.id==3 {
+            if d.id==2 {
+                writeLabel(dc,rect(b.l,b.t,b.r-px(s,18),b.b),"Copy",SUB,1)
+                let x=b.r-px(s,11)
+                let m=px(s,5)
+                let t=px(s,3)
+                let pen=OS.pen(0,px(s,1),SUB)
+                let old=OS.select(dc,pen)
+                segment(dc,x+m,mid-m,x+m,mid+1)
+                segment(dc,x+m,mid,x-m,mid)
+                segment(dc,x-m,mid,x-t+1,mid-t)
+                segment(dc,x-m,mid,x-t+1,mid+t)
+                let _=OS.select(dc,old)
+                let _=OS.dispose(pen)
+            } else { writeLabel(dc,b,"Pin  Alt P",SUB,1) }
+        } else if d.id==23 {
+            surface(dc,b,FIELD,0)
+            symbolAt(dc,2,s,(b.l+b.r)/2,mid,SUB)
+        } else { symbolAt(dc,d.id,s,(b.l+b.r)/2,mid,SUB) }
+    }
+    let _=OS.select(dc,font)
+}
+fn paintPanel(win:u64) needs { OS } {
+    let ps=Painting { words:[0u64;12] }
+    let dc=OS.begin(win,mut ps)
+    let s=OS.dpi().to_i32()
+    let b=Box {}
+    let _=OS.client(win,mut b)
+    let face=OS.readSlot(win,-21)
+    let old=OS.select(dc,face)
+    surface(dc,b,BASE,0)
+    writeLabel(dc,rect(px(s,15),0,px(s,126),px(s,35)),"LovelyClipboard",SUB,0)
+    surface(dc,rect(px(s,127),px(s,6),b.r-px(s,15),px(s,29)),FIELD,px(s,10))
+    symbolAt(dc,1,s,px(s,138),px(s,17),SUB)
+    let y=b.b-px(s,39)
+    surface(dc,rect(px(s,13),y,b.r-px(s,13),y+1),RULE,0)
+    let list=OS.child(win,12)
+    if list!=0 && OS.send(list,0x18b,0,0)==0 {
+        let empty=OS.send(OS.child(win,11),14,0,0)==0
+        writeLabel(dc,rect(0,px(s,36),b.r,y),if empty { "Copy text to see it here" } else { "No matches" },SUB,1)
+    }
+    let _=OS.select(dc,old)
+    let _=OS.end(win,mut ps)
+}
+fn layout(list:u64,total:u64) needs { OS } {
+    let win=OS.parent(list)
+    let s=OS.dpi().to_i32()
+    let b=Box {}
+    let work=Box {}
+    let _=OS.winRect(win,mut b)
+    let _=OS.workArea(48,0,mut work,0)
+    let width=px(s,450)
+    let row=px(s,29)
+    let heightLimit=if work.b-work.t>px(s,800) || work.b==0 { px(s,800) } else { work.b-work.t-px(s,16) }
+    let room=if heightLimit>px(s,110) { (heightLimit-px(s,78))/row } else { 1 }
+    let rows=if total==0 { 3 } else if total>room.to_u64() { room } else { total.to_i32() }
+    let pins=OS.readSlot(list,-21)
+    let extra=if pins>0 && pins<total { px(s,7) } else { 0 }
+    let height=px(s,78)+row*rows+extra
+    if b.r-b.l!=width || b.b-b.t!=height {
+        let first=b.b==b.t
+        let left=if first { work.l+(work.r-work.l-width)/2 } else { b.l }
+        let top=if first { work.t+(work.b-work.t-height)/3 } else if b.t+height>work.b { work.b-height } else { b.t }
+        let _=OS.resize(win,0,left,top,width,height,0x14)
+        let mask=OS.roundMask(0,0,width+1,height+1,px(s,17),px(s,17))
+        if mask!=0 && OS.shape(win,mask,1)==0 { let _=OS.dispose(mask) }
+        let ids=[19i32,6,22,9,3,2]
+        let x=[7i32,37,67,97,293,373]
+        for i in 0..6 {
+            let _=OS.moveWin(OS.child(win,ids[i]),px(s,x[i]),height-px(s,33),px(s,if i<4 { 29 } else if i==4 { 78 } else { 68 }),px(s,28),1)
+        }
+    }
+    let _=OS.moveWin(list,px(s,5),px(s,35),width-px(s,10),if total==0 { 0 } else { rows*row+extra },1)
+    let _=OS.invalidate(win,0,0)
+}
+
 @c_fn("lovely_winproc")
 pub fn windowProc(win: u64,msg: u32,w: u64,l: u64) -> u64 {
     provide { std.Unsafe } { provide { OS } {
+        if msg==15 { paintPanel(win);return 0 }
+        if msg==20 { return 1 }
+        if msg==5 && w==0 && OS.child(win,12)!=0 { let _=OS.post(win,0x8001,25,0) }
+        if msg==43 && l!=0 { paintItem(l);return 1 }
+        if msg==0x133 { return paper(w,FIELD) }
+        if msg==0x134 || msg==0x138 { return paper(w,BASE) }
+        if msg==0x201 && ((l>>16)&65535)<px(OS.dpi().to_i32(),35).to_u64() {
+            let _=OS.send(win,0xA1,2,0)
+            return 0
+        }
+        if msg==0x7b { let _=OS.post(win,0x8001,19,0);return 0 }
         if msg==0x8002 {
             if l==0x0202 || l==0x0205 { let _=OS.post(win,0x8001,if l==0x0202 { 10 } else { 19 },0) }
             return 0
@@ -118,7 +388,7 @@ pub fn windowProc(win: u64,msg: u32,w: u64,l: u64) -> u64 {
         if msg==273 {
             let id=w & 65535
             let code=w >> 16
-            if (id==11 && code==768) || (id==12 && code==2) || (id>=2 && id<=6 && code==0) {
+            if (id==11 && code==768) || (id==12 && code==2) || ((id==2 || id==3 || id==6 || id==9 || id==19 || id==22 || id==23) && code==0) {
                 let _=OS.post(win,0x8001,id,0)
             }
             return 0
@@ -138,14 +408,31 @@ fn control(parent: u64,cls: str,text: str,id: u64,x: i32,y: i32,w: i32,h: i32,st
 fn render(list: u64,h: History) needs { OS } {
     let _=OS.send(list,11,0,0)
     let _=OS.send(list,0x184,0,0)
+    let pins:u64=0
+    let s=OS.dpi().to_i32()
     for i in 0..h.hits.len() {
-        let t=wide(h.line(i))
-        let _=OS.add(OS.sendAddr().raw(),list,0x180,0,t.view_of())
+        if h.items[h.hits[i]].pinned { pins+=1 }
+        let label=short(h.items[h.hits[i]].preview,768)
+        let t=wide(if label.contains("⏎") || label.contains("⇥") { std.text.replace(std.text.replace(label,"⏎"," · "),"⇥"," → ") } else { label })
+        let item=OS.add(OS.sendAddr().raw(),list,0x180,0,t.view_of())
+        let _=OS.send(list,0x1a0,item,px(s,29).to_u64())
     }
+    if pins>0 && pins<h.hits.len() { let _=OS.send(list,0x1a0,pins-1,(px(s,29)+px(s,7)).to_u64()) }
+    let _=OS.subclass(list,-21,pins)
     let _=OS.send(list,0x186,h.cursor,0)
+    layout(list,h.hits.len())
     let _=OS.send(list,11,1,0)
-    let _=OS.send(list,0x0f,0,0)
+    let _=OS.invalidate(list,0,1)
 }
+// Drop the extra UTF-16 list on hide. The worker keeps the searchable
+// previews. New copies never rebuild a native list behind a closed panel.
+fn hidePicker(win:u64,list:u64,search:u64,canHide:bool) needs { OS } {
+    let _=OS.show(win,if canHide { 0 } else { 6 })
+    let _=OS.send(list,0x184,0,0)
+    let blank=wide("")
+    let _=OS.setText(search,blank.view_of())
+}
+fn pickerVisible(win:u64) -> bool needs { OS } { OS.visible(win)!=0 && OS.iconic(win)==0 }
 fn run(smoke: bool,login:bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Reply>) -> u8 needs { OS, Worker, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } {
     let _=OS.init()
     let lock=wide("Local\\LovelyClipboard")
@@ -155,21 +442,28 @@ fn run(smoke: bool,login:bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Re
     let root=std.sys.Env.var_non_empty("LOCALAPPDATA") ?? ""
     if root=="" { return 5 }
     if smoke { h.load("${root}/LovelyClipboardTest") }
-    let win=control(0,"STATIC","LovelyClipboard",0,120,120,490,510,0x10ca0000)
+    let s=OS.dpi().to_i32()
+    let win=control(0,"STATIC","LovelyClipboard",0,0,0,0,0,0x820a0000)
     if win==0 { return 6 }
     let _=OS.subclass(win,-4,OS.callback().raw())
-    let search=control(win,"EDIT","",11,14,14,444,27,0x50810080)
-    let cue=wide("Type to search…")
-    let _=OS.add(OS.sendAddr().raw(),search,0x1501,1,cue.view_of())
-    let list=control(win,"LISTBOX","",12,14,51,444,343,0x50a10141)
-    let buttons=["Copy","Pin","Delete","Pause","Clear"]
-    let pause:u64=0
-    for i in 0..5 {
-        let btn=control(win,"BUTTON",buttons[i],2+i,14+(i*90).to_i32(),402,84,29,0x50010000)
-        if i==3 { pause=btn }
+    let family=wide("Segoe UI")
+    let face=OS.font(0-px(s,14),0,0,0,500,0,0,0,1,0,0,5,0,family.view_of())
+    let _=OS.subclass(win,-21,face)
+    let search=control(win,"EDIT","",11,px(s,150),px(s,8),px(s,259),px(s,19),0x50010080)
+    let _=OS.send(search,48,face,0)
+    let original=OS.subclass(search,-4,OS.editProc().raw())
+    let _=OS.subclass(search,-21,original)
+    let list=control(win,"LISTBOX","",12,0,0,0,0,0x50010161)
+    if search==0 || list==0 { return 6 }
+    let _=OS.send(list,48,face,0)
+
+    let buttons=["Settings","Clear unpinned items","Index details","Quit LovelyClipboard","Pin or unpin","Copy","Clear search"]
+    let ids=[19u64,6,22,9,3,2,23]
+    for i in 0..7 {
+        let btn=control(win,"BUTTON",buttons[i],ids[i],px(s,411),px(s,8),px(s,19),px(s,19),0x5001000b)
+        let _=OS.send(btn,48,face,0)
     }
     let hot=OS.register(win,1,0x4007,67)!=0
-    let _=control(win,"STATIC",if hot { "Ctrl + Alt + Shift + C to open     ·     Enter to copy     ·     Esc to hide" } else { "Enter to copy     ·     Alt + P to pin     ·     Esc to minimize" },20,16,443,440,25,0x50000000)
     let _=OS.changes(win)
     let ignore=wide("ExcludeClipboardContentFromMonitorProcessing")
     let excluded=OS.format(ignore.view_of())
@@ -187,11 +481,11 @@ fn run(smoke: bool,login:bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Re
     let opts=options("${root}/LovelyClipboard")
     h.paused=opts.paused
     if opts.first { opts.start=startup(true);opts.save() }
-    if opts.paused { let resume=wide("Resume");let _=OS.setText(pause,resume.view_of()) }
+
     let taskName=wide("TaskbarCreated")
     let taskEvent=OS.taskbarMessage(taskName.view_of())
     let trayOK=winIcon(win,0,if opts.paused { 0xffffa437 } else { 0xff9699fc })
-    if login { let _=OS.show(win,if hot || trayOK { 0 } else { 6 }) }
+    if login { let _=OS.show(win,if hot || trayOK { 0 } else { 6 }) } else { let _=OS.show(win,5);let _=OS.setFocus(search) }
     let _=tx.try_send(Request { op:0,win,value:"${root}/LovelyClipboard" })
     let m=Message { hwnd: 0,kind: 0,pad: 0,w: 0,l: 0,time: 0,x: 0,y: 0,extra: 0 }
     while OS.message(mut m,0,0,0)>0 {
@@ -202,11 +496,20 @@ fn run(smoke: bool,login:bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Re
             let _=winIcon(win,1,if h.paused { 0xffffa437 } else { 0xff9699fc })
             continue
         }
+        if m.kind==0x20a && h.hits.len()>0 {
+            let current=OS.send(list,0x18e,0,0)
+            let down=((m.w>>16)&0x8000)!=0
+            let next=if down { minN(current+3,h.hits.len()-1) } else if current>3 { current-3 } else { 0 }
+            let _=OS.send(list,0x197,next,0)
+            continue
+        }
         if m.kind==0x8001 { op=m.w }
         else if m.kind==0x312 { op=10 }
         else if m.kind==0x100 || m.kind==0x104 {
             let alt=OS.key(18)<0
             if m.w==27 { op=1 }
+            else if OS.key(17)<0 && m.w==188 { op=19 }
+            else if OS.key(17)<0 && m.w==81 { op=9 }
             else if m.w==13 { op=2 }
             else if alt && m.w==80 { op=3 }
             else if alt && m.w==8 { op=4 }
@@ -221,6 +524,16 @@ fn run(smoke: bool,login:bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Re
             }
         }
         if op==0 { let _=OS.translate(mut m);let _=OS.dispatch(mut m);continue }
+        if op==25 {
+            if pickerVisible(win) && h.hits.len()>0 && OS.send(list,0x18b,0,0)==0 { render(list,h) }
+            continue
+        }
+        if op==23 {
+            let blank=wide("")
+            let _=OS.setText(search,blank.view_of())
+            let _=OS.setFocus(search)
+            continue
+        }
         if op==19 { op=winMenu(win,opts);if op==0 { continue } }
         if op==20 {
             if startup(!opts.start) { opts.start= !opts.start;opts.save() }
@@ -235,13 +548,16 @@ fn run(smoke: bool,login:bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Re
                 let Reply { op:activity,items,text,stamp }=move reply
                 if activity==8 && !h.paused { winPulse(win,opts.flashes,0xff36d886) }
                 h.absorb(move items)
-                render(list,h)
+                if activity==0 || activity==8 {
+                    for i in 0..h.hits.len() {
+                        if !h.items[h.hits[i]].pinned { h.cursor=i; break }
+                    }
+                }
+                if pickerVisible(win) && text=="" { render(list,h) }
                 if text!="" && stamp==OS.seq().to_u64() && copyText(win,text,stamp) {
                     winPulse(win,opts.flashes,0xff3999ff)
                     last=OS.seq()
-                    let _=OS.show(win,if hot || trayOK { 0 } else { 6 })
-                    let blank=wide("")
-                    let _=OS.setText(search,blank.view_of())
+                    hidePicker(win,list,search,hot || trayOK)
                 }
             }
             continue
@@ -251,6 +567,7 @@ fn run(smoke: bool,login:bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Re
             if seq!=last && !h.paused { let _=tx.try_send(Request { op:8,win,id:excluded.to_u64(),stamp:seq.to_u64() }) }
             last=seq
         } else if op==10 {
+            if !pickerVisible(win) { render(list,h) }
             let _=OS.show(win,9)
             let _=OS.front(win)
             let _=OS.setFocus(search)
@@ -259,7 +576,8 @@ fn run(smoke: bool,login:bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Re
             let buf=Vec.filled<u16>(1024,0)
             let _=OS.text(search,mut buf[0..1024],1024)
             h.filter(utf(buf))
-            render(list,h)
+            let _=OS.invalidate(search,0,1)
+            if pickerVisible(win) { render(list,h) }
         } else {
             h.select(OS.send(list,0x188,0,0))
             if op==2 || op==12 {
@@ -267,9 +585,7 @@ fn run(smoke: bool,login:bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Re
                 continue
             }
             if op==1 {
-                let _=OS.show(win,if hot || trayOK { 0 } else { 6 })
-                let blank=wide("")
-                let _=OS.setText(search,blank.view_of())
+                hidePicker(win,list,search,hot || trayOK)
             } else if op>=3 && op<=6 {
                 if op==6 {
                     let ask=wide("Remove all unpinned items?")
@@ -277,12 +593,11 @@ fn run(smoke: bool,login:bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Re
                     if OS.confirm(win,ask.view_of(),title.view_of(),0x124)!=6 { continue }
                 }
                 if op==5 { h.paused= !h.paused;opts.paused=h.paused;opts.save();let _=winIcon(win,1,if h.paused { 0xffffa437 } else { 0xff9699fc }) } else { let _=tx.try_send(Request { op,win,id:h.selectedID() }) }
-                let caption=wide(if h.paused { "Resume" } else { "Pause" })
-                let _=OS.setText(pause,caption.view_of())
-                render(list,h)
+                if pickerVisible(win) { render(list,h) }
             }
         }
     }
+    let _=OS.dispose(face)
     0
 }
 

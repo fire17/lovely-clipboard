@@ -6,7 +6,7 @@ The behavior reference was [Maccy 2.6.1](https://github.com/p0deje/Maccy/release
 
 ## Start here
 
-**[Download the Windows installer](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.1/LovelyClipboard-Setup.exe)** · [Portable EXE](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.1/LovelyClipboard.exe) · [SHA-256](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.1/Windows-SHA256SUMS.txt)
+**[Download the Windows installer](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.2/LovelyClipboard-Setup.exe)** · [Portable EXE](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.2/LovelyClipboard.exe) · [SHA-256](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.2/Windows-SHA256SUMS.txt)
 
 Windows 10/11 x64 preview. Open the installer once. It includes everything needed to run the app, creates a Start Menu shortcut and enables launch at login. No compiler, SDK or administrator account is required. The Windows files have no Authenticode signature. [Installation details](desktop/installer/README.md).
 
@@ -51,13 +51,13 @@ The Mac build supports Unicode text, RTF, HTML, file URLs, PNG and TIFF. File en
 
 ### Finding the Windows tray icon
 
-After setup press **Esc** to hide the window and keep recording. Closing the window with **X** exits the monitor. Look for the clipboard next to the clock or in the hidden icons menu. Left-click for history. Right-click to toggle **Launch at login**, **Flash on clipboard activity** or **Pause recording**. Green means captured text, blue means a restored item and orange indicates pause. Use **Ctrl Alt Shift C** to reopen history.
+After setup press **Esc** to hide the window and keep recording. Drag the title to move the panel. The gear opens tray settings, the trash can clears unpinned entries after confirmation, the info button shows index details and the power button quits. Ctrl comma opens settings and Ctrl Q quits. Look for the clipboard next to the clock or in the hidden icons menu. Left-click for history. Right-click to toggle **Launch at login**, **Flash on clipboard activity** or **Pause recording**. Green means captured text, blue means a restored item and orange indicates pause. Use **Ctrl Alt Shift C** to reopen history.
 
 If setup fails, note the exact message, Windows version and whether the installer or portable app was opened. Check the SHA-256 hash against the [manifest](Signatures/Windows-SHA256SUMS.txt). Please leave clipboard entries, local paths and personal information out of reports. The GitHub source archives are for developers.
 
 ### Windows and Linux controls
 
-These two builds currently handle **plain text only**. Both support a searchable history, pinning, deduplication, pause, deletion and clearing unpinned items. New search previews cover the first 256 UTF-8 bytes per item. Use Ctrl 1 through Ctrl 9 to recall a result, Alt P to pin and Alt Backspace to delete. Escape hides or minimizes the window. Closing it exits the monitor. There is no Linux global shortcut, no automatic paste on these builds and no Mac-style rule editor.
+These two builds currently handle **plain text only**. Both support a searchable history, pinning, deduplication, pause, deletion and clearing unpinned items. New search previews cover the first 256 UTF-8 bytes per item. Use Ctrl 1 through Ctrl 9 to recall a result, Alt P to pin and Alt Backspace to delete. Escape hides or minimizes the window. On Linux, closing the window exits the monitor. There is no Linux global shortcut, no automatic paste on these builds and no Mac-style rule editor.
 
 ## Privacy and limits
 

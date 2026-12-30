@@ -16,10 +16,10 @@ OutFile "${DIST}/LovelyClipboard-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\LovelyClipboard"
 ShowInstDetails nevershow
 AutoCloseWindow true
-VIProductVersion 1.1.0.4
+VIProductVersion 1.1.0.5
 VIAddVersionKey /LANG=1033 "ProductName" "LovelyClipboard"
 VIAddVersionKey /LANG=1033 "ProductVersion" "1.1"
-VIAddVersionKey /LANG=1033 "FileVersion" "1.1.0.4"
+VIAddVersionKey /LANG=1033 "FileVersion" "1.1.0.5"
 VIAddVersionKey /LANG=1033 "FileDescription" "LovelyClipboard per-user setup"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "LovelyClipboard contributors"
 Page instfiles

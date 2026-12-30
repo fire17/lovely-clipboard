@@ -20,3 +20,10 @@ jobs:
       - name: Test the published Windows binaries without an SDK
         shell: powershell
         run: ./Tests/Windows.ps1
+      - name: Retain the synthetic Windows fixture panel
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-panel-${{ matrix.os }}
+          path: ${{ runner.temp }}/picker.png
+          if-no-files-found: error
+          retention-days: 3
