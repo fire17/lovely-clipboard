@@ -17,3 +17,30 @@ private/
 *.log
 *.exe
 *.zip
+
+# Generated builds, compiler caches and local release files
+LovelyClipboard-linux-*
+*.ll
+*.obj
+*.pdb
+*.dSYM/
+.zig-cache/
+dist/
+/Signatures/*.sig
+
+# History, payloads, snapshots, credentials and local configuration
+history
+options
+*.db
+*.db-*
+*.clip
+*.gpg
+*.age
+*.key
+*.p12
+*.pfx
+*.pem
+*.mobileprovision
+.archive-lock
+????????-????-????-????-????????????/
+lc1-*/
