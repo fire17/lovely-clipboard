@@ -26,7 +26,7 @@ Use the clipboard by the clock for copy-only access. Right-click the icon or use
 
 ![Native Windows panel with synthetic history](Tests/Windows-picker.png)
 
-[Native Windows test results](https://github.com/fire17/lovely-clipboard/actions/runs/52792050798) · [Memory measurements](Verification.md#windows-preview-2)
+[Native Windows test results](https://github.com/fire17/lovely-clipboard/actions/runs/52794568054) · [Memory measurements](Verification.md#windows-preview-5)
 
 ## Try the tests
 
