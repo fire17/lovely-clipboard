@@ -176,7 +176,7 @@ fn readText(win: u64,ignored: u32) -> str needs { Worker } {
     win:u64=0,dc:u64=0,bounds:Box=Box {},data:u64=0
 }
 // Keep an explicit link to the previous foreground window and focused control.
-// Never paste if the user has switched documents, copied again or reopened.
+// Require the same HWND and control. A single control can host several documents.
 @derive(Copy)
 @repr(C) struct FocusInfo {
     size:u32=72,flags:u32=0,active:u64=0,focus:u64=0,capture:u64=0,menu:u64=0,moving:u64=0,caret:u64=0,bounds:Box=Box {}
@@ -199,6 +199,16 @@ fn Destination.live(d:Destination) -> bool needs { OS } {
 fn Destination.current(d:Destination,win:u64) -> bool needs { OS } {
     let now=destination(win)
     d.window!=0 && d.window==now.window && d.field==now.field && d.pid==now.pid
+}
+// Foreground ownership can change before the receiver processes WM_ACTIVATE.
+// A temporarily empty focus is safe to wait for. A different field is final.
+fn Destination.activating(d:Destination) -> bool needs { OS } {
+    if d.window==0 || OS.foreground()!=d.window { return false }
+    let pid:u32=0
+    let owner=OS.ownerThread(d.window,mut pid)
+    let info=FocusInfo {}
+    if owner==0 || d.pid!=pid || OS.status(owner,mut info)==0 { return false }
+    (info.active==0 || info.active==d.window) && info.focus==0 && info.flags&0x1e==0
 }
 @derive(Copy)
 @repr(C) struct Press { kind:u32=1,pad:u32=0,key:u16,scan:u16=0,flags:u32=0,time:u32=0,align:u32=0,extra:u64=0,tail:u64=0 }
@@ -332,13 +342,22 @@ fn symbolAt(dc:u64,kind:u32,s:i32,x:i32,y:i32,color:u32) needs { OS } {
         segment(dc,x-k,y-r,x+k+1,y-r)
         for i in 0..3 { let dx=x+(i.to_i32()-1)*k;segment(dc,dx,y-k,dx,y+m+1) }
     } else if kind==19 {
-        let _=OS.oval(dc,x-r,y-r,x+r+1,y+r+1)
+        // Eight small teeth, with a hollow hub like the Mac toolbar.
+        let dx=[0i32,1,2,4,5,6,5,7,7]
+        let dy=[7i32,7,5,6,5,4,2,1,0]
+        for q in 0..4 {
+            for j in 0..8 {
+                let a=px(s,dx[j])
+                let b=0-px(s,dy[j])
+                let c=px(s,dx[j+1])
+                let d=0-px(s,dy[j+1])
+                if q==0 { segment(dc,x+a,y+b,x+c,y+d) }
+                else if q==1 { segment(dc,x-b,y+a,x-d,y+c) }
+                else if q==2 { segment(dc,x-a,y-b,x-c,y-d) }
+                else { segment(dc,x+b,y-a,x+d,y-c) }
+            }
+        }
         let _=OS.oval(dc,x-k,y-k,x+k+1,y+k+1)
-        let edge=px(s,8)
-        segment(dc,x-edge,y,x-r+1,y);segment(dc,x+r,y,x+edge+1,y)
-        segment(dc,x,y-edge,x,y-r+1);segment(dc,x,y+r,x,y+edge+1)
-        segment(dc,x-r,y-r,x-m+1,y-m+1);segment(dc,x+m,y+m,x+r+1,y+r+1)
-        segment(dc,x-r,y+r,x-m+1,y+m-1);segment(dc,x+m,y-m,x+r+1,y-r-1)
     } else if kind==22 {
         let _=OS.oval(dc,x-r,y-r,x+r+1,y+r+1)
         segment(dc,x,y-u,x,y+m)
@@ -435,7 +454,11 @@ fn paintItem(arg:u64) needs { OS } {
                 segment(dc,x-m,mid,x-t+1,mid+t)
                 let _=OS.select(dc,old)
                 let _=OS.dispose(pen)
-            } else { writeLabel(dc,b,"Pin  Alt P",SUB,1) }
+            } else {
+                let list=OS.child(OS.parent(d.win),12)
+                let pinned=OS.send(list,0x188,0,0)<OS.readSlot(list,-21)
+                writeLabel(dc,b,if pinned { "Unpin  Alt P" } else { "Pin  Alt P" },SUB,1)
+            }
         } else if d.id==23 {
             surface(dc,b,FIELD,0)
             if OS.send(OS.child(OS.parent(d.win),11),14,0,0)>0 { symbolAt(dc,2,s,(b.l+b.r)/2,mid,SUB) }
@@ -560,6 +583,7 @@ fn render(list: u64,h: History) needs { OS } {
     layout(list,h.hits.len())
     let _=OS.send(list,11,1,0)
     let _=OS.invalidate(list,0,1)
+    let _=OS.invalidate(OS.child(OS.parent(list),3),0,0)
 }
 // Drop the extra UTF-16 list on hide. The worker keeps the searchable
 // previews. New copies never rebuild a native list behind a closed panel.
@@ -631,19 +655,25 @@ fn run(smoke: bool,login:bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Re
     let pending=false
     let cancelled=false
     let pendingPaste=false
+    let pasteArmed=false
     let pasteStamp:u32=0
     let pasteTicks:u64=0
-    let lastPoint:u64=0xffffffffffffffff
+    // Windows synthesizes WM_MOUSEMOVE after showing or resizing the
+    // panel under a stationary pointer. Only actual motion changes rows.
+    let lastPoint=Cursor { x:0,y:0 }
+    let _=OS.cursor(mut lastPoint)
     let m=Message { hwnd: 0,kind: 0,pad: 0,w: 0,l: 0,time: 0,x: 0,y: 0,extra: 0 }
     while OS.message(mut m,0,0,0)>0 {
         let op:u64=0
         if m.kind==taskEvent && taskEvent!=0 { let _=winIcon(win,0,if h.paused { 0xffffa437 } else { 0xff9699fc });continue }
         if m.kind==0x113 && m.w==24 {
+            if !pasteArmed { continue }
             pasteTicks+=1
             let held=OS.keyNow(16)<0 || OS.keyNow(17)<0 || OS.keyNow(18)<0 || OS.keyNow(91)<0 || OS.keyNow(92)<0
-            if held && pasteTicks<22 && target.current(win) { continue }
+            if pasteTicks<30 && pasteStamp==OS.seq() && (target.activating() || (held && target.current(win))) { continue }
             let _=OS.cancel(win,24)
-            if !held && target.current(win) && pasteStamp==OS.seq() { pasteSelection() }
+            pasteArmed=false
+            if !held && pasteStamp==OS.seq() && target.current(win) { pasteSelection() }
             target=Destination {}
             continue
         }
@@ -659,16 +689,18 @@ fn run(smoke: bool,login:bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Re
             let _=OS.send(list,0x197,next,0)
             continue
         }
+        let moved=m.kind==0x200 && (lastPoint.x!=m.x || lastPoint.y!=m.y)
+        if moved { lastPoint=Cursor { x:m.x,y:m.y } }
         if m.hwnd==list && (m.kind==0x200 || m.kind==0x202 || m.kind==0x205) {
             let hit=OS.send(list,0x1a9,0,m.l)
             let i=hit&65535
             if hit<65536 && i<h.hits.len() {
                 if m.kind==0x200 {
-                    if lastPoint!=m.l && m.w==0 && OS.send(list,0x188,0,0)!=i && pickerVisible(win) {
+                    if moved && m.w==0 && OS.send(list,0x188,0,0)!=i && pickerVisible(win) {
                         h.select(i)
                         let _=OS.send(list,0x186,i,0)
+                        let _=OS.invalidate(OS.child(win,3),0,0)
                     }
-                    lastPoint=m.l
                 } else {
                     if m.kind==0x202 { let _=OS.dispatch(mut m) }
                     h.select(i)
@@ -694,6 +726,7 @@ fn run(smoke: bool,login:bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Re
                 let i=OS.send(list,0x188,0,0)
                 h.select(if i>=h.hits.len() { 0 } else if m.w==40 { i+1 } else if i>0 { i-1 } else { 0 })
                 let _=OS.send(list,0x186,h.cursor,0)
+                let _=OS.invalidate(OS.child(win,3),0,0)
                 continue
             } else if OS.key(17)<0 && m.w>=49 && m.w<=57 {
                 let index=OS.readSlot(list,-21)+m.w-49
@@ -762,7 +795,7 @@ fn run(smoke: bool,login:bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Re
                     if returnFocus && pendingPaste && OS.foreground()==target.window {
                         pasteTicks=0
                         pasteStamp=last
-                        let _=OS.after(win,24,25,0)
+                        pasteArmed=OS.after(win,24,20,0)!=0
                     } else { target=Destination {} }
                     pendingPaste=false
                 } else if pickerVisible(win) { render(list,h) }
@@ -783,9 +816,10 @@ fn run(smoke: bool,login:bool,tx: std.sync.Sink<Request>,rx: std.sync.Channel<Re
                 continue
             }
             let _=OS.cancel(win,24)
+            pasteArmed=false
             target=if m.kind==0x312 { destination(win) } else { Destination {} }
             let _=OS.subclass(OS.child(win,2),-21,if opts.autoPaste && target.live() { 1 } else { 0 })
-            lastPoint=0xffffffffffffffff
+            let _=OS.cursor(mut lastPoint)
             firstRecent(mut h)
             render(list,h)
             floatAtPointer(win)

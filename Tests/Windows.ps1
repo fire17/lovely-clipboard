@@ -6,7 +6,7 @@ Set-StrictMode -Version Latest
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'Requires an isolated GitHub-hosted Windows runner.'
 }
-$release = 'https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.3'
+$release = 'https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.4'
 $base = Join-Path $env:RUNNER_TEMP 'Clip release check'
 $installed = Join-Path $env:LOCALAPPDATA 'Programs\LovelyClipboard\LovelyClipboard.exe'
 $history = Join-Path $env:LOCALAPPDATA 'LovelyClipboard'
@@ -55,6 +55,7 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class ClipTest {
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, [Out] int[] bounds);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
@@ -138,10 +139,10 @@ for ($i=0; $i -lt $items.Length; $i++) {
 }
 [IO.File]::WriteAllText("$history\history", ($records -join "`n")+"`n", $utf8)
 [IO.File]::WriteAllText("$history\options", "manual flash paused`n", $utf8)
-# Keep a simulated desktop's default centre pointer off the rows during
-# keyboard tests. Test hover separately with an intentional move.
+# Opening under a stationary cursor should preserve keyboard selection.
 Add-Type -AssemblyName System.Windows.Forms
-[System.Windows.Forms.Cursor]::Position = New-Object Drawing.Point(20,20)
+$area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+[System.Windows.Forms.Cursor]::Position = [Drawing.Point]::new([int]($area.Width/2),[int]($area.Height/2))
 Write-Host "Initial pointer $([System.Windows.Forms.Cursor]::Position)"
 $normal = Start-Process $setup -PassThru
 if (!$normal.WaitForExit(30000) -or $normal.ExitCode -ne 0) { throw 'Normal installation failed' }
@@ -172,6 +173,11 @@ $bmp.Dispose()
 if ($initial -ne 2) { throw "Expected first unpinned selection, found $initial" }
 $app.Refresh()
 Write-Host "Picker with 11 synthetic rows, working set $($app.WorkingSet64) private bytes $($app.PrivateMemorySize64)"
+$rect = New-Object int[] 4
+if (![ClipTest]::GetWindowRect($list, $rect)) { throw 'Could not inspect list position' }
+[System.Windows.Forms.Cursor]::Position = [Drawing.Point]::new($rect[0]+30,$rect[1]+10)
+Confirm-Eventually { [ClipTest]::SendMessage($list,0x188,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -eq 0 } 'moving the pointer selects a row'
+[System.Windows.Forms.Cursor]::Position = [Drawing.Point]::new(20,20)
 $search = [ClipTest]::GetDlgItem($hwnd,11)
 # Deliver characters to the real edit control, whose owner is another process.
 foreach ($ch in 'Palette'.ToCharArray()) {
@@ -183,7 +189,6 @@ Confirm-Eventually { [ClipTest]::SendMessage($list,0x18b,[IntPtr]::Zero,[IntPtr]
 Confirm-Eventually { [ClipTest]::SendMessage($list,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -eq 11 } 'clear search'
 # The receiver belongs to this test and lives only on the disposable VM.
 # Pump its message loop during foreground changes and SendInput delivery.
-Add-Type -AssemblyName System.Windows.Forms
 function Wait-UI([scriptblock]$Check, [string]$Name) {
     for ($j=0; $j -lt 200; $j++) {
         [System.Windows.Forms.Application]::DoEvents()
@@ -206,6 +211,11 @@ $receiver = New-Object System.Windows.Forms.Form
 $receiver.Text = 'Synthetic paste receiver'
 $edit = New-Object System.Windows.Forms.TextBox
 $receiver.Controls.Add($edit)
+$other = New-Object System.Windows.Forms.TextBox
+$other.Top = 45
+$receiver.Controls.Add($other)
+$script:changeField = $false
+$receiver.Add_Activated({ if ($script:changeField) { [void]$other.Focus() } })
 try {
     $receiver.Show()
     $receiver.Activate()
@@ -218,10 +228,23 @@ try {
     Wait-UI { $edit.Text -ceq $items[2] -and $edit.Focused -and ![ClipTest]::IsWindowVisible($hwnd) } 'Enter pasted into the exact original text field'
     $edit.Clear()
     Open-Picker
+    # Switch to a different field during activation of the same top-level
+    # window. The application must reject this destination.
+    $script:changeField = $true
+    [void][ClipTest]::PostMessage($search,0x100,[UIntPtr][uint32]13,[IntPtr]1)
+    Wait-UI { $other.Focused -and ![ClipTest]::IsWindowVisible($hwnd) } 'receiving application moved focus to another field'
+    Start-Sleep -Milliseconds 700
+    [System.Windows.Forms.Application]::DoEvents()
+    if ($edit.TextLength -ne 0 -or $other.TextLength -ne 0) { throw 'Unexpected paste after field change' }
+    Write-Host 'PASS no paste when the focused field changed'
+    $script:changeField = $false
+    [void]$edit.Focus()
+    Open-Picker
     [void][ClipTest]::PostMessage($hwnd,0x8001,[UIntPtr][uint32]27,[IntPtr]::Zero)
     Wait-UI { (Get-Content "$history\options" -Raw) -match 'copy-only' } 'disable automatic paste'
-    [void][ClipTest]::SendMessage($list,0x186,[IntPtr]0,[IntPtr]::Zero)
-    [void][ClipTest]::PostMessage($search,0x100,[UIntPtr][uint32]13,[IntPtr]1)
+    # Single left click on the first pin, no double click or Enter.
+    [void][ClipTest]::PostMessage($list,0x201,[UIntPtr][uint32]1,[IntPtr]0x0a001e)
+    [void][ClipTest]::PostMessage($list,0x202,[UIntPtr]::Zero,[IntPtr]0x0a001e)
     Wait-UI { ![ClipTest]::IsWindowVisible($hwnd) -and $edit.Focused } 'copy-only returned focus'
     Start-Sleep -Milliseconds 650
     [System.Windows.Forms.Application]::DoEvents()

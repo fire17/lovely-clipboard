@@ -6,7 +6,7 @@ The behavior reference was [Maccy 2.6.1](https://github.com/p0deje/Maccy/release
 
 ## Start here
 
-**[Download the Windows installer](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.3/LovelyClipboard-Setup.exe)** · [Portable EXE](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.3/LovelyClipboard.exe) · [SHA-256](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.3/Windows-SHA256SUMS.txt)
+**[Download the Windows installer](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.4/LovelyClipboard-Setup.exe)** · [Portable EXE](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.4/LovelyClipboard.exe) · [SHA-256](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.4/Windows-SHA256SUMS.txt)
 
 Windows 10/11 x64 preview. Open the installer once. It includes everything needed to run the app, creates a Start Menu shortcut and enables launch at login. No compiler, SDK or administrator account is required. The Windows files have no Authenticode signature. [Installation details](desktop/installer/README.md).
 

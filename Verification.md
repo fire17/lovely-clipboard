@@ -104,10 +104,10 @@ These are individual process samples. They measure neither peak allocation nor t
 
 The Mac app has an embedded, timestamped Developer ID Application signature and the hardened runtime. It was not notarized. The original Windows and Linux binaries have detached Apple signatures that can be checked on macOS. These do not provide Windows Authenticode or native Linux package trust. The first Windows build produced a warning about MSVC linker directives. The cross-build now translates the runtime aliases for GNU ld and omits the PE timestamp.
 
-The [SHA-256 manifest](Signatures/SHA256SUMS) covers the local distribution, including Windows Preview 3. Public Windows downloads have a separate [manifest](Signatures/Windows-SHA256SUMS.txt) for the installer and portable app. The source repository excludes binaries and their detached signatures. With a copy of the original distribution, run the following on macOS.
+The [SHA-256 manifest](Signatures/SHA256SUMS) covers the local distribution, including Windows Preview 4. Public Windows downloads have a separate [manifest](Signatures/Windows-SHA256SUMS.txt) for the installer and portable app. The source repository excludes binaries and their detached signatures. With a copy of the original distribution, run the following on macOS.
 
 ```sh
 ./verify.command /path/to/release /path/to/release/LovelyClipboard-Source/Signatures
 ```
 
-The script checks the hashes, validates the Mac bundle and checks both detached signatures against the signing team of the pinned Mac executable. The local distribution passed all three checks. Its Mac executable measures 587,984 bytes, Windows Preview 3 909,824 bytes and Linux 780,488 bytes. A local rebuild can differ due to signatures, timestamps or toolchain versions.
+The script checks the hashes, validates the Mac bundle and checks both detached signatures against the signing team of the pinned Mac executable. The local distribution passed all three checks. Its Mac executable measures 587,984 bytes, Windows Preview 4 910,336 bytes and Linux 780,488 bytes. A local rebuild can differ due to signatures, timestamps or toolchain versions.
