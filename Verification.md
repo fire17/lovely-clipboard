@@ -85,6 +85,21 @@ The signed Mac app was installed under /Applications. The login service reported
 * The Windows x64 executable ran under Wine in a dedicated prefix. [Preview 1](https://github.com/fire17/lovely-clipboard/actions/runs/52790516591) also passed on Windows Server 2022 and 2025 runners, including installation, clipboard capture and restore, startup registration, settings and removal. The core and native control smoke tests passed, including Unicode, list population, background persistence, pinning, repeated restoration and deletion. The executable registered its quoted path and login flag in the current-user Run key. Invoking the startup action twice removed and restored the entry. Actual Windows Explorer tray rendering, a real Windows sign-in, and the physical global shortcut remain unverified.
 * The [optional encrypted archive](Archive/README.md) passed local release simulation and native Love storage tests. These included rejecting a public repository, wrong key and modified packs, searching without loading all bodies, preserving changed and pinned data, offloading and restoring multiple representations. No live private repository was created or used for transfers.
 
+## Windows Preview 2
+
+The [published installer and portable app](https://github.com/fire17/lovely-clipboard/releases/tag/v1.1.0-windows.2) passed [two independent hosted Windows runs](https://github.com/fire17/lovely-clipboard/actions/runs/52792050798). Both downloaded the release, checked hashes, installed without an SDK, verified the shortcut and Run entry, captured two texts and restored the older one through the system clipboard. They toggled startup and flashes, invoked the login command, uninstalled, checked data retention, then reinstalled with the normal launch behavior. The panel opened automatically and preserved an earlier login opt-out.
+
+The [synthetic panel](Tests/Windows-picker.png) measured 450 × 404 pixels at the runner scale. The 11-row fixture selected the first unpinned row. Entering seven characters filtered it to one row. Clearing the field restored 11 rows. The footer power button exited. The screenshot includes test data only.
+
+| Single process sample | Server 2022 | Server 2025 |
+| --- | ---: | ---: |
+| Hidden after login command, private bytes | 6,905,856 | 7,135,232 |
+| Hidden after login command, working set | 11,157,504 | 14,880,768 |
+| Panel with 11 items, private bytes | 7,118,848 | 7,385,088 |
+| Panel with 11 items, working set | 11,804,672 | 15,745,024 |
+
+These are individual process samples. They measure neither peak allocation nor the Mac physical footprint metric. A real Windows 10 or 11 desktop login, global shortcut and visual feedback inside the Explorer tray still need human verification. The Windows picker uses Windows fonts, shortcuts and text-only capture.
+
 ## Signatures
 
 The Mac app has an embedded, timestamped Developer ID Application signature and the hardened runtime. It was not notarized. The original Windows and Linux binaries have detached Apple signatures that can be checked on macOS. These do not provide Windows Authenticode or native Linux package trust. The first Windows build produced a warning about MSVC linker directives. The cross-build now translates the runtime aliases for GNU ld and omits the PE timestamp.

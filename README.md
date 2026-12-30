@@ -22,6 +22,10 @@ History stays **unencrypted on disk** with no default retention limit. Review th
 
 Copy some text, then open the clipboard icon by the clock. Type to search, press Enter to restore an item and use Ctrl V to paste. Right-click the tray icon or use the gear for startup, pause and flash settings. Press Esc to hide the panel. Quit a previous version before updating. The Windows picker is rendered with native controls and GDI, with no web view.
 
+![Native Windows panel with synthetic history](Tests/Windows-picker.png)
+
+[Native Windows test results](https://github.com/fire17/lovely-clipboard/actions/runs/52792050798) · [Memory measurements](Verification.md#windows-preview-2)
+
 ## Try the tests
 
 On macOS, follow the [toolchain instructions](Guide.md#build-from-source). Run the compiler checks and the native clipboard tests with synthetic data.

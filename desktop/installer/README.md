@@ -15,3 +15,17 @@ makensis "-DDIST=/absolute/path/to/release" desktop/installer/setup.nsi
 ```
 
 On Windows use `makensis.exe` with `/DDIST=C:\path\to\release`. Use `/S` for a silent test installation that skips the immediate launch. Run the [Windows release check](../../.github/workflows/windows.yml) on a fresh hosted runner. It checks the published bytes, install path, startup, settings, clipboard round trip and removal using synthetic data. It cannot judge the visual appearance of the tray or simulate physical sign-in.
+
+## Optional Authenticode release
+
+The previews are unsigned on Windows. The [signing helper](sign.ps1) is for a Windows release host with a trusted publisher identity, the Windows SDK SignTool and NSIS on PATH. It works on a copy, signs the application first, packages that signed application, signs the installer, checks both signatures and timestamps, then generates fresh checksums. It does not upload anything.
+
+Choose either a code-signing certificate accessible through the current user's Windows certificate store or the Microsoft Artifact Signing client with an authorized profile. Supply your provider's RFC 3161 timestamp endpoint. Keep keys, credentials and service metadata outside the checkout.
+
+```powershell
+# Use a new output directory. Choose one signing method.
+.\desktop\installer\sign.ps1 -App .\LovelyClipboard.exe -OutputDirectory .\dist\signed -TimestampServer $tsa -Thumbprint $certThumbprint
+.\desktop\installer\sign.ps1 -App .\LovelyClipboard.exe -OutputDirectory .\dist\cloud -TimestampServer $tsa -SigningDlib $clientLibrary -Metadata $profileJson
+```
+
+Verify the signed build and replace the release checksums before publishing another version. A trusted signature identifies the publisher. [Microsoft documents how SmartScreen also uses reputation](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation).
