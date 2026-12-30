@@ -56,6 +56,7 @@ using System;
 using System.Runtime.InteropServices;
 public static class ClipTest {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, [Out] int[] bounds);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, int flags, int extra);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
@@ -196,6 +197,19 @@ function Wait-UI([scriptblock]$Check, [string]$Name) {
         Start-Sleep -Milliseconds 40
     }
     Write-Host "Picker visible=$([ClipTest]::IsWindowVisible($hwnd)), foreground=$([ClipTest]::GetForegroundWindow()), panel=$hwnd, receiver=$($receiver.Handle), focused=$($edit.Focused), length=$($edit.TextLength)"
+    if ($Name -like 'Enter pasted*' -and $edit.Focused -and [ClipTest]::GetForegroundWindow() -eq $receiver.Handle) {
+        Write-Host "Clipboard contains expected result $(([string](Get-Clipboard -Raw)).TrimEnd() -ceq $items[2])"
+        [ClipTest]::keybd_event(17,0,0,0)
+        [ClipTest]::keybd_event(86,0,0,0)
+        [ClipTest]::keybd_event(86,0,2,0)
+        [ClipTest]::keybd_event(17,0,2,0)
+        Start-Sleep -Milliseconds 100
+        [System.Windows.Forms.Application]::DoEvents()
+        Write-Host "Keyboard control experiment length=$($edit.TextLength)"
+        $edit.Clear()
+        [void][ClipTest]::SendMessage($edit.Handle,0x302,[IntPtr]::Zero,[IntPtr]::Zero)
+        Write-Host "WM_PASTE control experiment length=$($edit.TextLength)"
+    }
     throw "Timeout checking $Name"
 }
 function Open-Picker {
@@ -211,6 +225,7 @@ $receiver = New-Object System.Windows.Forms.Form
 $receiver.Text = 'Synthetic paste receiver'
 $edit = New-Object System.Windows.Forms.TextBox
 $receiver.Controls.Add($edit)
+$edit.Add_KeyDown({ Write-Host "Test field received key code $($_.KeyCode) modifiers $($_.Modifiers)" })
 $other = New-Object System.Windows.Forms.TextBox
 $other.Top = 45
 $receiver.Controls.Add($other)
@@ -223,6 +238,7 @@ try {
     [void][ClipTest]::SetForegroundWindow($receiver.Handle)
     Wait-UI { $edit.Focused -and [ClipTest]::GetForegroundWindow() -eq $receiver.Handle -and ![ClipTest]::IsWindowVisible($hwnd) } 'outside activation dismissed the panel'
     Wait-UI { [ClipTest]::SendMessage($list,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -eq 0 } 'released the hidden list'
+    Write-Host "Synthetic receiver $($edit.Handle) class=$($edit.GetType().Name)"
     Open-Picker
     [void][ClipTest]::PostMessage($search,0x100,[UIntPtr][uint32]13,[IntPtr]1)
     Wait-UI { $edit.Text -ceq $items[2] -and $edit.Focused -and ![ClipTest]::IsWindowVisible($hwnd) } 'Enter pasted into the exact original text field'
