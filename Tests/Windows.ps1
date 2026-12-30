@@ -6,7 +6,7 @@ Set-StrictMode -Version Latest
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'Requires an isolated GitHub-hosted Windows runner.'
 }
-$release = 'https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.2'
+$release = 'https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.3'
 $base = Join-Path $env:RUNNER_TEMP 'Clip release check'
 $installed = Join-Path $env:LOCALAPPDATA 'Programs\LovelyClipboard\LovelyClipboard.exe'
 $history = Join-Path $env:LOCALAPPDATA 'LovelyClipboard'
@@ -55,6 +55,11 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class ClipTest {
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(uint pid);
+    [DllImport("user32.dll")] public static extern IntPtr GetWindowLongPtrW(IntPtr hwnd, int index);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd, [Out] int[] bounds);
     [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
@@ -169,6 +174,59 @@ Confirm-Eventually { [ClipTest]::SendMessage($search,0x0e,[IntPtr]::Zero,[IntPtr
 Confirm-Eventually { [ClipTest]::SendMessage($list,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -eq 1 } 'incremental search'
 [void][ClipTest]::SendMessage([ClipTest]::GetDlgItem($hwnd,23),0xf5,[IntPtr]::Zero,[IntPtr]::Zero)
 Confirm-Eventually { [ClipTest]::SendMessage($list,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -eq 11 } 'clear search'
+# The receiver belongs to this test and lives only on the disposable VM.
+# Pump its message loop during foreground changes and SendInput delivery.
+Add-Type -AssemblyName System.Windows.Forms
+function Wait-UI([scriptblock]$Check, [string]$Name) {
+    for ($j=0; $j -lt 200; $j++) {
+        [System.Windows.Forms.Application]::DoEvents()
+        if (& $Check) { Write-Host "PASS $Name"; return }
+        Start-Sleep -Milliseconds 40
+    }
+    Write-Host "Picker visible=$([ClipTest]::IsWindowVisible($hwnd)), foreground=$([ClipTest]::GetForegroundWindow()), panel=$hwnd, receiver=$($receiver.Handle), focused=$($edit.Focused), length=$($edit.TextLength)"
+    throw "Timeout checking $Name"
+}
+function Open-Picker {
+    [void][ClipTest]::AllowSetForegroundWindow([uint32]$app.Id)
+    if (![ClipTest]::PostMessage($hwnd,0x312,[UIntPtr][uint32]1,[IntPtr]0x430007)) { throw 'Hotkey dispatch failed' }
+    Wait-UI { [ClipTest]::IsWindowVisible($hwnd) -and [ClipTest]::GetForegroundWindow() -eq $hwnd } 'hotkey message opened the floating panel'
+    if ([ClipTest]::SendMessage($list,0x188,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -ne 2) { throw 'Lost first unpinned selection on reopen' }
+}
+$style = [ClipTest]::GetWindowLongPtrW($hwnd,-20).ToInt64()
+if (($style -band 0x88) -ne 0x88) { throw 'Expected topmost tool window' }
+Write-Host 'PASS floating window style'
+$receiver = New-Object System.Windows.Forms.Form
+$receiver.Text = 'Synthetic paste receiver'
+$edit = New-Object System.Windows.Forms.TextBox
+$receiver.Controls.Add($edit)
+try {
+    $receiver.Show()
+    $receiver.Activate()
+    [void]$edit.Focus()
+    [void][ClipTest]::SetForegroundWindow($receiver.Handle)
+    Wait-UI { $edit.Focused -and [ClipTest]::GetForegroundWindow() -eq $receiver.Handle -and ![ClipTest]::IsWindowVisible($hwnd) } 'outside activation dismissed the panel'
+    Wait-UI { [ClipTest]::SendMessage($list,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -eq 0 } 'released the hidden list'
+    Open-Picker
+    [void][ClipTest]::PostMessage($search,0x100,[UIntPtr][uint32]13,[IntPtr]1)
+    Wait-UI { $edit.Text -ceq $items[2] -and $edit.Focused -and ![ClipTest]::IsWindowVisible($hwnd) } 'Enter pasted into the exact original text field'
+    $edit.Clear()
+    Open-Picker
+    [void][ClipTest]::PostMessage($hwnd,0x8001,[UIntPtr][uint32]27,[IntPtr]::Zero)
+    Wait-UI { (Get-Content "$history\options" -Raw) -match 'copy-only' } 'disable automatic paste'
+    [void][ClipTest]::SendMessage($list,0x186,[IntPtr]0,[IntPtr]::Zero)
+    [void][ClipTest]::PostMessage($search,0x100,[UIntPtr][uint32]13,[IntPtr]1)
+    Wait-UI { ![ClipTest]::IsWindowVisible($hwnd) -and $edit.Focused } 'copy-only returned focus'
+    Start-Sleep -Milliseconds 650
+    [System.Windows.Forms.Application]::DoEvents()
+    if ($edit.TextLength -ne 0 -or ([string](Get-Clipboard -Raw)).TrimEnd() -cne $items[0]) { throw 'Expected copy without paste' }
+    Write-Host 'PASS copy-only left the receiver untouched'
+    Open-Picker
+    [void][ClipTest]::PostMessage($search,0x100,[UIntPtr][uint32]27,[IntPtr]1)
+    Wait-UI { ![ClipTest]::IsWindowVisible($hwnd) -and $edit.Focused } 'Escape restored the previous field'
+    Open-Picker
+} finally {
+    $receiver.Dispose()
+}
 [void][ClipTest]::SendMessage([ClipTest]::GetDlgItem($hwnd,9),0xf5,[IntPtr]::Zero,[IntPtr]::Zero)
 if (!$app.WaitForExit(5000)) { throw 'Power action did not quit' }
 Write-Host 'PASS native panel controls'

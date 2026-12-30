@@ -6,14 +6,14 @@ The behavior reference was [Maccy 2.6.1](https://github.com/p0deje/Maccy/release
 
 ## Start here
 
-**[Download the Windows installer](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.2/LovelyClipboard-Setup.exe)** · [Portable EXE](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.2/LovelyClipboard.exe) · [SHA-256](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.2/Windows-SHA256SUMS.txt)
+**[Download the Windows installer](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.3/LovelyClipboard-Setup.exe)** · [Portable EXE](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.3/LovelyClipboard.exe) · [SHA-256](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.3/Windows-SHA256SUMS.txt)
 
 Windows 10/11 x64 preview. Open the installer once. It includes everything needed to run the app, creates a Start Menu shortcut and enables launch at login. No compiler, SDK or administrator account is required. The Windows files have no Authenticode signature. [Installation details](desktop/installer/README.md).
 
 | System | Open | Recall an item |
 | --- | --- | --- |
 | Apple silicon, macOS 14+ | `LovelyClipboard.app` | Click the clipboard in the menu bar or press **Control Shift Command C**. Start typing, use the arrow keys, then press Return. |
-| Windows x64 | `LovelyClipboard.exe` | Use **Ctrl Alt Shift C** or the window. Press Enter, then paste with Ctrl V in the destination. |
+| Windows x64 | `LovelyClipboard.exe` | Use **Ctrl Alt Shift C** in a text field and press Enter to paste. Opening from the tray copies instead. |
 | Linux x64 with glibc 2.34+ and GTK 3 | `./LovelyClipboard-linux-x64` | Use the open window or task switcher. Press Enter, then Ctrl V in the destination. Keep the app running while using the clipboard. |
 
 On Linux, preserve the executable bit when transferring the file. If needed, run `chmod +x LovelyClipboard-linux-x64`. The Linux build was tested on X11. Wayland compositors may restrict background capture. On Windows, if another application has the shortcut, use the taskbar instead.
@@ -53,11 +53,15 @@ The Mac build supports Unicode text, RTF, HTML, file URLs, PNG and TIFF. File en
 
 After setup press **Esc** to hide the window and keep recording. Drag the title to move the panel. The gear opens tray settings, the trash can clears unpinned entries after confirmation, the info button shows index details and the power button quits. Ctrl comma opens settings and Ctrl Q quits. Look for the clipboard next to the clock or in the hidden icons menu. Left-click for history. Right-click to toggle **Launch at login**, **Flash on clipboard activity** or **Pause recording**. Green means captured text, blue means a restored item and orange indicates pause. Use **Ctrl Alt Shift C** to reopen history.
 
+The hotkey opens a floating picker next to the pointer, inside the monitor work area. Hover over a row and click once, or choose with the arrows and Enter. Escape, another press of the shortcut or switching windows dismisses the picker. Right-click a row for Copy, Paste, Pin or Delete. The first unpinned result gets Ctrl 1. Pins use the Alt letters shown beside them.
+
+**Paste after hotkey selection** starts enabled. Alt Enter reverses that preference for one choice. Opening from the tray or installer copies only. When pasting, the app checks the previous process, window, focused control and clipboard sequence before sending Ctrl V. Those checks cannot distinguish two documents within a shared control. Elevated applications and some custom controls may block automatic input. Use Ctrl V manually if needed.
+
 If setup fails, note the exact message, Windows version and whether the installer or portable app was opened. Check the SHA-256 hash against the [manifest](Signatures/Windows-SHA256SUMS.txt). Please leave clipboard entries, local paths and personal information out of reports. The GitHub source archives are for developers.
 
 ### Windows and Linux controls
 
-These two builds currently handle **plain text only**. Both support a searchable history, pinning, deduplication, pause, deletion and clearing unpinned items. New search previews cover the first 256 UTF-8 bytes per item. Use Ctrl 1 through Ctrl 9 to recall a result, Alt P to pin and Alt Backspace to delete. Escape hides or minimizes the window. On Linux, closing the window exits the monitor. There is no Linux global shortcut, no automatic paste on these builds and no Mac-style rule editor.
+These two builds currently handle **plain text only**. Both support a searchable history, pinning, deduplication, pause, deletion and clearing unpinned items. New search previews cover the first 256 UTF-8 bytes per item. Use Ctrl 1 through Ctrl 9 to recall a result, Alt P to pin and Alt Backspace to delete. Escape hides or minimizes the window. On Linux, closing the window exits the monitor. Linux has no global shortcut or automatic paste. Both builds lack the Mac rule editor.
 
 ## Privacy and limits
 

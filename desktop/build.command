@@ -54,7 +54,7 @@ if [[ "$1" == windows-x64 ]]; then
   "$clang" -target x86_64-pc-windows-msvc -Wno-override-module -O2 -c -x ir ../ir/*.ll
   x86_64-w64-mingw32-gcc -s -mwindows -Wl,--no-insert-timestamp -o "$out/LovelyClipboard.exe" \
     "${objects[@]}" -lsynchronization -lws2_32 -ladvapi32 -lbcrypt -luserenv -lntdll \
-    -lgdi32 -luser32 -lshell32 "${link_args[@]}"
+    -lgdi32 -luser32 -lshell32 -ldwmapi "${link_args[@]}"
 else
   cpu=x86_64
   if [[ "$1" == linux-arm64 ]]; then cpu=aarch64; fi

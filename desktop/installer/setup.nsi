@@ -16,10 +16,10 @@ OutFile "${DIST}/LovelyClipboard-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\LovelyClipboard"
 ShowInstDetails nevershow
 AutoCloseWindow true
-VIProductVersion 1.1.0.5
+VIProductVersion 1.1.0.6
 VIAddVersionKey /LANG=1033 "ProductName" "LovelyClipboard"
 VIAddVersionKey /LANG=1033 "ProductVersion" "1.1"
-VIAddVersionKey /LANG=1033 "FileVersion" "1.1.0.5"
+VIAddVersionKey /LANG=1033 "FileVersion" "1.1.0.6"
 VIAddVersionKey /LANG=1033 "FileDescription" "LovelyClipboard per-user setup"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "LovelyClipboard contributors"
 Page instfiles
@@ -78,7 +78,7 @@ Section
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\LovelyClipboard.lnk" "$INSTDIR\LovelyClipboard.exe"
   WriteRegStr HKCU "${REMOVE}" "DisplayName" "LovelyClipboard"
-  WriteRegStr HKCU "${REMOVE}" "DisplayVersion" "1.1"
+  WriteRegStr HKCU "${REMOVE}" "DisplayVersion" "1.1 Preview 3"
   WriteRegStr HKCU "${REMOVE}" "DisplayIcon" "$INSTDIR\LovelyClipboard.exe"
   WriteRegStr HKCU "${REMOVE}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${REMOVE}" "UninstallString" '"$INSTDIR\Uninstall.exe"'

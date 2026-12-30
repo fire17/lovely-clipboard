@@ -1,6 +1,6 @@
 # Windows packaging
 
-For normal use, download [LovelyClipboard-Setup.exe](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.2/LovelyClipboard-Setup.exe). It bundles the same [portable app](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.2/LovelyClipboard.exe), including the compiled Love runtime. No SDK, separate DLL download, PowerShell or administrator account is required for ordinary use. The target is Windows 10 or 11 x64.
+For normal use, download [LovelyClipboard-Setup.exe](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.3/LovelyClipboard-Setup.exe). It bundles the same [portable app](https://github.com/fire17/lovely-clipboard/releases/download/v1.1.0-windows.3/LovelyClipboard.exe), including the compiled Love runtime. No SDK, separate DLL download, PowerShell or administrator account is required for ordinary use. The target is Windows 10 or 11 x64.
 
 Setup validates the app with a small in-memory test, installs to `%LOCALAPPDATA%\Programs\LovelyClipboard`, creates a Start Menu shortcut and opens the app. Quit any previous copy first. Recording and login start enabled on a fresh installation. Setup preserves an existing opt-out. Uninstall through Windows Settings → Apps. Removal keeps history in `%LOCALAPPDATA%\LovelyClipboard`.
 

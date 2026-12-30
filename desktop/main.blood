@@ -1,17 +1,18 @@
 namespace desktop
 // Desktop text store. The menu keeps a 256-byte UTF-8 prefix and a reference.
 // Full values stay in separate files and are read only to restore or deduplicate.
-struct Prefs { dir:str, start:bool=true, flashes:bool=true, paused:bool=false, first:bool=true }
+struct Prefs { dir:str, start:bool=true, flashes:bool=true, paused:bool=false, first:bool=true, autoPaste:bool=true }
 fn options(dir:str) -> Prefs needs { std.sys.Fs } {
     try { std.sys.Fs.make_dir_all(dir)? } catch { _=>() }
     let data=std.sys.Fs.read_text("${dir}/options") ?? ""
-    Prefs { dir:dir.clone(),start: !data.contains("manual"),flashes: !data.contains("quiet"),paused:data.contains("paused"),first:data=="" }
+    Prefs { dir:dir.clone(),start: !data.contains("manual"),flashes: !data.contains("quiet"),paused:data.contains("paused"),first:data=="",autoPaste: !data.contains("copy-only") }
 }
 fn Prefs.save(p:Prefs) needs { std.sys.Fs } {
     let start=if p.start { "login" } else { "manual" }
+    let paste=if p.autoPaste { "" } else { " copy-only" }
     let flash=if p.flashes { "flash" } else { "quiet" }
     let pause=if p.paused { "paused" } else { "active" }
-    try { std.sys.Fs.write_atomic("${p.dir}/options","${start} ${flash} ${pause}\n")? } catch { _=>() }
+    try { std.sys.Fs.write_atomic("${p.dir}/options","${start} ${flash} ${pause}${paste}\n")? } catch { _=>() }
 }
 fn details(h:History,p:Prefs) -> str needs { std.sys.Fs } {
     let bytes:u64=0
@@ -190,8 +191,11 @@ fn background(incoming: std.sync.Channel<Request>,results: std.sync.Channel<Repl
                 hotText=""
             } else {
                 let i=h.lookup(id)
-                if i==h.items.len() { continue }
-                if op==2 {
+                if i==h.items.len() {
+                    // A queued restore may race with deletion. Complete it
+                    // with an empty reply so the picker can accept new input.
+                    if op!=2 { continue }
+                } else if op==2 {
                     if id==hotID { text=hotText.clone() }
                     else { text=std.sys.Fs.read_text(h.file(id)) ?? "" }
                     if text.len()<=131072 && h.items[i].uses>1 { hotID=id;hotText=text.clone() }
